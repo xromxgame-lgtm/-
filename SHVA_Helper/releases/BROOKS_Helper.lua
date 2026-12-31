@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.32-brooks-identity-map')
+script_version('2.10.33-brooks-scroll-cards')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.32-brooks-identity-map',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.33-brooks-scroll-cards',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -8256,7 +8256,7 @@ end
 do
  local K={};uiSkins.pickupPrices=K
  local ID,MAX_PAGES,MAX_ITEMS,CAP=15073,260,14000,3145728
- local S,server,path,db,dirty,view,notice,keyRelease,blocked
+ local S,server,path,db,dirty,view,notice,keyRelease,blocked,visit,refreshAt,refreshServer
  local function clean(raw)
   if type(raw)~='string'then return ''end
   local v=jsonTextUtf8(raw)
@@ -8329,7 +8329,7 @@ do
   if current==nil then return end
   if current==server and db then return true end
   if not save()then return end
-  S=nil;release();server=current
+  S=nil;visit=nil;release();server=current
   path=root..'/central_pickup_v1_'..current..'.json'
   local old=readJsonFile(path,CAP)
   db={version=1,map={},count=0}
@@ -8379,80 +8379,46 @@ do
    notice='Окно пикапа распознано, но читаемых цен нет.'
   end
  end
- function K.observe(id,style,title,b1,raw)
-  if not matchTitle(id,title) then
-   if S then commit('Открыто другое окно.',false)end
-   blocked=nil
-   return
+ -- On manual opening, read every row delivered in that page. Public archives are refreshed separately.
+ -- No clicks, game dialog responses, input injection or hidden page requests.
+ local function publicRefresh(now)
+  if refreshServer==server and refreshAt and now-refreshAt<120 then return end
+  refreshAt,refreshServer=now,server
+  local P=uiSkins.avgMarket
+  if P then P.source='pickup' end
+  if priceArchive and type(priceArchive.open)=='function'and not priceArchive.loading then
+   pcall(priceArchive.open,priceArchive,server,priceArchive.server==server)
   end
+  local market=uiSkins.marketParser
+  if market and type(market.refreshInventoryExternal)=='function'then pcall(market.refreshInventoryExternal,server,now)end
+ end
+ function K.observe(id,style,title,b1,raw)
+  if not matchTitle(id,title)then visit=nil;blocked=nil;return end
   if not bind()then return end
   local now=millis()
-  if blocked and now-blocked.at<1000 and blocked.raw==raw then return end
   local rows,nextRow,fp=K.parse(style,raw)
-  if #rows==0 then
-   if S then commit('В новой странице не распознаны строки цен.',false)
-   else notice='Окно пикапа распознано, но читаемых цен нет.'end
-   return
-  end
-  if not S then S={started=now,pages=0,data={},seen={},lines=0};notice=nil end
-  local w=S
-  if w.seen[fp]then
-   blocked={at=now,raw=raw};commit('Сервер повторил страницу. Повтор не посчитан.',false)
-   return
-  end
+  if #rows==0 then notice='Окно пикапа распознано, но читаемых цен нет.';return end
+  if not visit or now<visit.last or now-visit.last>150000 or visit.ownerServer~=server then visit={started=now,pages=0,data={},seen={},lines=0,ownerServer=server,last=now}end
+  local w=visit;w.last=now
+  publicRefresh(os.time())
+  if w.seen[fp]then return end
+  if w.pages>=MAX_PAGES then return end
   w.seen[fp]=true;w.pages=w.pages+1;w.lines=w.lines+#rows
   for _,r in ipairs(rows)do
    local x=w.data[r.k]
    if not x then w.data[r.k]={name=r.name,k=r.k,currency=r.currency,min=r.value,max=r.value}
-   else x.min=math.min(x.min,r.value);x.max=math.max(x.max,r.value) end
+   else x.min=math.min(x.min,r.value);x.max=math.max(x.max,r.value)end
   end
-  if nextRow==nil then blocked={at=now,raw=raw};commit('Прочитаны все открывшиеся страницы. На этой странице кнопки «Далее» нет.',true);return end
-  if nextRow<0 then commit('Не удалось однозначно выбрать «Следующая страница».',false);return end
-  if w.pages>=MAX_PAGES then commit('Достигнут лимит страниц.',false);return end
-  if trim(clean(b1))=='' then commit('Кнопка подтверждения недоступна.',false);return end
-  blocked={at=now,raw=raw};commit('Прочитана открытая страница. Следующую страницу открой вручную.',false,true)
+  S=w
+  local last=nextRow==nil
+  commit(last and 'Достигнута последняя открытая страница. Сохранены все прочитанные строки.'or'Открытые страницы сохранены автоматически. Архив других опубликованных цен загружается отдельно.',false,w.pages>1)
+  if last then visit=nil end
  end
- function K.cancel()
-  if S then commit('Просмотр остановлен.',false)end
-  release()
- end
+ function K.cancel()visit=nil;release()end
  function K.tick()
-  local now=millis()
-  if keyRelease and now>=keyRelease then release()end
-  local w=S
-  if not w then return end
-  if uiSkins.toolsHub.serverId()~=server or now-w.started>150000 or now<w.started then
-   commit('Просмотр остановлен: смена сервера или окончание времени.',false);return
-  end
-  if w.waitUntil then
-   if now>=w.waitUntil then commit('Следующая страница не открылась.',false)end
-   return
-  end
-  if not w.nextDue or now<w.nextDue then return end
-  if opened[0]or call(sampIsChatInputActive)or call(isPauseMenuActive)or call(isKeyDown,27)then
-   commit('Просмотр остановлен: управление у игрока.',false);return
-  end
-  if call(sampIsDialogActive)~=true or not matchTitle(call(sampGetCurrentDialogId),call(sampGetDialogCaption))then
-   commit('Окно пикапа больше не открыто.',false);return
-  end
-  local current=call(sampGetDialogText)
-  local style=call(sampGetCurrentDialogType)or w.style
-  local _,target,fp=K.parse(style,current)
-  if fp==''or fp~=w.fingerprint or not target or target<0 then commit('Видимое меню изменилось. Хелпер не нажимал другие пункты.',false);return end
-  if type(sampSetCurrentDialogListItem)~='function'or type(sampGetCurrentDialogListItem)~='function'or (type(sampCloseCurrentDialogWithButton)~='function'and type(setVirtualKeyDown)~='function')then
-   commit('Автоперелистывание недоступно. Можно открыть следующую страницу вручную.',false);return
-  end
-  local ok=pcall(sampSetCurrentDialogListItem,target)
-  if not ok or tonumber(call(sampGetCurrentDialogListItem))~=target then
-   commit('Не удалось точно выбрать «Следующая страница».',false);return
-  end
-  w.nextDue=nil;w.waitUntil=now+4500
-  if type(sampCloseCurrentDialogWithButton)=='function'then
-   local openedNext=pcall(sampCloseCurrentDialogWithButton,1)
-   if not openedNext then commit('Кнопка «Далее» не сработала.',false)end
-  else
-   keyRelease=now+80
-   if not pcall(setVirtualKeyDown,13,true)then commit('Кнопка «Далее» не сработала.',false)end
+  if visit then
+   local now=millis()
+   if uiSkins.toolsHub.serverId()~=server or now<visit.last or now-visit.last>150000 then visit=nil end
   end
  end
  function K.flush()
@@ -8470,36 +8436,48 @@ do
  end
  function K.draw(id)
   if not bind()or server~=id then imgui.TextWrapped('Жду вход на игровой сервер.');return end
-  imgui.TextWrapped('Источник: пикап «Средние цены» на Центральном рынке Arizona. Цены не смешиваются с лавками и Форумником.')
-  if S then imgui.TextWrapped('Читаю открытые страницы · прочитано страниц: '..S.pages..' · строк с ценами: '..S.lines)end
+  imgui.TextWrapped('Пикап ЦР: открытые игровые страницы читаются автоматически. С остальных предметов отдельная цена из публичного архива, не цена пикапа.')
   if notice then imgui.TextWrapped(notice)end
   local q=db.receipt
-  if q then
-   imgui.TextWrapped((q.complete and 'Пикап прочитан' or 'Сохранена прочитанная часть')..' · '..os.date('%d.%m %H:%M:%S',q.at))
-   imgui.TextWrapped('Страниц: '..q.pages..' · Предметов: '..q.items..' · Цен по валютам: '..q.read..' · Добавлено: '..q.added..' · Изменено: '..q.changed)
-   imgui.TextWrapped(q.reason)
-  end
-  if db.count==0 then imgui.TextWrapped('Открой пикап в игре и листай страницы вручную. Цены сохраняются автоматически.');return end
+  if q then imgui.TextWrapped('ЦР · прочитано страниц '..q.pages..' · предметов '..q.items..' · '..os.date('%d.%m %H:%M:%S',q.at))end
+  local archive=priceArchive and priceArchive.server==id and priceArchive.rows or nil
+  if priceArchive and priceArchive.loading then imgui.TextDisabled('Загружаю опубликованные рыночные цены…')end
+  imgui.TextWrapped('Пикап: '..db.count..' цен. Публичный архив: '..(archive and #archive or 0)..' предметов. Источники не смешиваются.')
   K.find=K.find or imgui.new.char[256]()
   imgui.PushItemWidth(math.max(120,math.min(440,imgui.GetContentRegionAvail().x)))
   imgui.InputTextWithHint('##centralPickupSearch','Найти предмет',K.find,ffi.sizeof(K.find));imgui.PopItemWidth()
   local term=priceFold(ffi.string(K.find))
-  if not view or view.term~=term then
-   view={term=term,rows={},page=1}
-   for k,r in pairs(db.map)do if k:find(term,1,true)then view.rows[#view.rows+1]=r end end
-   table.sort(view.rows,function(a,b)if a.name==b.name then return a.currency<b.currency end;return a.name<b.name end)
+  if not view or view.term~=term or view.archive~=archive then
+   view={term=term,rows={},archive=archive};local pickupNames={}
+   for k,r in pairs(db.map)do
+    pickupNames[priceFold(r.name)]=true
+    if k:find(term,1,true)then view.rows[#view.rows+1]={label=r.name,from='pickup',row=r}end
+   end
+   for _,r in ipairs(archive or{})do if not pickupNames[priceFold(r.name)]and priceFold(r.name):find(term,1,true)then view.rows[#view.rows+1]={label=r.name,from='archive',row=r}end end
+   table.sort(view.rows,function(a,b)if a.label==b.label then return a.from<b.from end;return a.label<b.label end)
   end
-  local pages=math.max(1,math.ceil(#view.rows/16))
-  if imgui.SmallButton('Назад##pickup')then view.page=math.max(1,view.page-1)end
-  imgui.SameLine();imgui.Text(view.page..' / '..pages..' · найдено '..#view.rows..' · всего цен в базе '..db.count)
-  imgui.SameLine();if imgui.SmallButton('Далее##pickup')then view.page=math.min(pages,view.page+1)end
-  local first=(view.page-1)*16+1
-  for i=first,math.min(first+15,#view.rows)do
-   local r=view.rows[i]
-   local p=priceLabel(r.min,r.currency)
-   if r.max~=r.min then p=p..' – '..priceLabel(r.max,r.currency)end
-   uiSkins.toolsHub.row(r.name,p..' · считано '..os.date('%d.%m %H:%M',r.ts))
+  imgui.TextDisabled('Найдено '..#view.rows..' · прокрутка колесом мыши')
+  local h=50;local V=imgui.ImVec2;local C=imgui.ImVec4
+  local w=math.max(100,imgui.GetContentRegionAvail().x-2)
+  local p=imgui.GetCursorScreenPos();local wp=imgui.GetWindowPos();local wh=imgui.GetWindowSize().y
+  local first=math.max(1,math.min(#view.rows+1,math.floor((wp.y-p.y)/h)+1))
+  local last=math.min(#view.rows,math.ceil((wp.y+wh-p.y)/h)+1)
+  last=math.max(first-1,last)
+  imgui.PushStyleVar(imgui.StyleVar.ItemSpacing,V(0,0))
+  if first>1 then imgui.Dummy(V(w,(first-1)*h))end
+  local curr=id==0 and 'vc'or'sa'
+  for i=first,last do
+   local v=view.rows[i];local r=v.row;local text
+   if v.from=='pickup'then text='ЦР · '..priceLabel(r.min,r.currency)..(r.max~=r.min and' – '..priceLabel(r.max,r.currency)or'')..' · '..os.date('%d.%m %H:%M',r.ts)
+   else text='Архив, не пикап · '..(r.sell and ('Прод. '..priceLabel(r.sell.price,curr)..' ('..r.sell.date..')')or'Прод. —')..' · '..(r.buy and ('Скуп. '..priceLabel(r.buy.price,curr)..' ('..r.buy.date..')')or'Скуп. —')end
+   local q=imgui.GetCursorScreenPos();local d=imgui.GetWindowDrawList()
+   d:AddRectFilled(q,V(q.x+w,q.y+h-3),imgui.GetColorU32Vec4(C(.08,.15,.21,.96)),6)
+   d:AddText(V(q.x+8,q.y+5),imgui.GetColorU32Vec4(C(.91,.97,1,1)),v.label)
+   d:AddText(V(q.x+8,q.y+26),imgui.GetColorU32Vec4(v.from=='pickup'and C(.37,.94,.68,1)or C(.66,.76,.91,1)),text)
+   imgui.Dummy(V(w,h))
   end
+  if last<#view.rows then imgui.Dummy(V(w,(#view.rows-last)*h))end
+  imgui.PopStyleVar()
  end
 end
 
@@ -10682,49 +10660,95 @@ do
  local function datum(lines,label,value)
   if value~=nil and value~='' then lines[#lines+1]={label=label,value=tostring(value)} end
  end
- local function card(key,title,kind,id,lines)
-  local w=imgui.GetContentRegionAvail().x
-  local img=math.min(86,math.max(38,w*.19));local textW=math.max(80,w-img-35)
-  local height=52
-  for _,v in ipairs(lines)do local all=v.label..': '..v.value;height=height+math.max(19,(math.ceil(imgui.CalcTextSize(all).x/textW))*20)end
-  height=math.max(height,img+34)
-   local nameFont=uiSkins.winterNavFont or headingFont
-   if nameFont then imgui.PushFont(nameFont)end
-   local nameHeight=math.max(23,imgui.CalcTextSize(title,nil,false,textW).y+7)
-   if nameFont then imgui.PopFont()end
-  height=height+nameHeight
-   imgui.PushStyleColor(imgui.Col.ChildBg,C(.065,.11,.17,.98))
-   imgui.PushStyleColor(imgui.Col.Border,C(.34,.53,.69,.82))
-  if imgui.BeginChild('##brooksCard'..key,V(-1,height),true,0)then
-    local cp=imgui.GetCursorScreenPos();local cd=imgui.GetWindowDrawList()
-    local cardW=imgui.GetContentRegionAvail().x
-    cd:AddRectFilledMultiColor(cp,V(cp.x+math.max(1,cardW),cp.y+3),rgba(.30,.68,.86,.85),rgba(.82,.94,1,.7),rgba(.28,.50,.67,.15),rgba(.19,.35,.49,.15))
-    imgui.Dummy(V(1,5))
-    local tex=getIcon(id)
-   if tex then imgui.Image(tex,V(img,img))else
-    local p=imgui.GetCursorScreenPos();local d=imgui.GetWindowDrawList()
-    d:AddRectFilled(p,V(p.x+img,p.y+img),rgba(.10,.25,.33,1),11)
-    icon(d,kind,p.x+img/2,p.y+img/2,rgba(.55,.91,.91,1),img/62)
-    imgui.Dummy(V(img,img))
+ -- Flat cards share a single scrollable parent; no nested child windows.
+ -- All entries occupy consecutive rows; only visible cards load textures and draw details.
+ do
+ local function paletteFor(key)
+  local seed=0;for i=1,#key do seed=(seed*31+key:byte(i))%997 end
+  local shades={{.34,.60,.80},{.65,.43,.29},{.39,.70,.53},{.65,.52,.77},{.80,.58,.34}}
+  return shades[seed%#shades+1],seed
+ end
+ function N.cardHeight(width,title,lines)
+  local img=math.min(94,math.max(58,width*.18));local textW=math.max(70,width-img-34)
+  local height=22
+  for _,v in ipairs(lines)do height=height+math.max(20,imgui.CalcTextSize(v.label..': '..v.value,nil,false,textW).y+5)end
+  local nameFont=uiSkins.winterNavFont or headingFont
+  if nameFont then imgui.PushFont(nameFont)end
+  local nameHeight=math.max(27,imgui.CalcTextSize(title,nil,false,textW).y+8)
+  if nameFont then imgui.PopFont()end
+  return math.max(img+38,height+nameHeight+32),img,textW,nameFont
+ end
+ local function artwork(d,p,img,kind,key,title)
+  local shades,seed=paletteFor(key..title)
+  local function xy(x,y)return V(p.x+img*x,p.y+img*y)end
+  local function col(r,g,b,a)return rgba(r,g,b,a or 1)end
+  local bright=col(shades[1],shades[2],shades[3],1)
+  d:AddRectFilledMultiColor(p,xy(1,1),col(.09,.17,.25),col(.13,.24,.34),col(.055,.11,.16),col(.075,.14,.22))
+  d:AddCircleFilled(xy(.81,.19),img*.086,col(.95,.78,.43,.8),16)
+  if kind=='house'then
+   d:AddRectFilled(xy(.05,.72),xy(.95,.94),col(.14,.28,.23),3)
+   local roof=.26+(seed%3)*.035
+   d:AddTriangleFilled(xy(.12,.45),xy(.50,roof-.13),xy(.88,.45),col(.19,.26,.37))
+   d:AddTriangleFilled(xy(.19,.44),xy(.50,roof-.07),xy(.82,.44),bright)
+   d:AddRectFilled(xy(.21,.44),xy(.79,.80),bright,2)
+   d:AddRectFilled(xy(.27,.51),xy(.40,.65),col(.12,.25,.36),2)
+   d:AddRectFilled(xy(.60,.51),xy(.73,.65),col(.12,.25,.36),2)
+   d:AddLine(xy(.335,.51),xy(.335,.65),col(.74,.89,.98),1)
+   d:AddLine(xy(.665,.51),xy(.665,.65),col(.74,.89,.98),1)
+   d:AddRectFilled(xy(.44,.58),xy(.56,.80),col(.12,.14,.19),2)
+   d:AddCircleFilled(xy(.54,.70),img*.018,col(.98,.83,.49),12)
+   d:AddLine(xy(.13,.81),xy(.88,.81),col(.70,.79,.72),2)
+  elseif kind=='car'then
+   local low=title:lower()
+   d:AddRectFilled(xy(.06,.76),xy(.94,.84),col(.14,.20,.25),4)
+   if low:find('boat',1,true)then
+    d:AddTriangleFilled(xy(.12,.48),xy(.88,.48),xy(.70,.75),bright)
+    d:AddTriangleFilled(xy(.12,.48),xy(.70,.75),xy(.29,.75),bright)
+    d:AddRectFilled(xy(.37,.35),xy(.62,.49),col(.28,.50,.68),3)
+   else
+    d:AddRectFilled(xy(.12,.48),xy(.88,.72),bright,6)
+    d:AddTriangleFilled(xy(.25,.49),xy(.38,.31),xy(.73,.49),bright)
+    d:AddTriangleFilled(xy(.38,.31),xy(.65,.31),xy(.73,.49),bright)
+    d:AddRectFilled(xy(.40,.36),xy(.60,.48),col(.10,.22,.34),2)
+    d:AddCircleFilled(xy(.30,.73),img*.092,col(.055,.07,.09),20);d:AddCircleFilled(xy(.72,.73),img*.092,col(.055,.07,.09),20)
+    d:AddCircleFilled(xy(.30,.73),img*.044,col(.65,.73,.80),14);d:AddCircleFilled(xy(.72,.73),img*.044,col(.65,.73,.80),14)
+    d:AddRectFilled(xy(.79,.51),xy(.86,.56),col(.98,.84,.42),2)
    end
-   imgui.SameLine();imgui.BeginGroup()
-    uiSkins.reliefText(title,C(.91,.98,1,1),nameFont,textW,2)
-   if not tex then imgui.TextDisabled('Схема, не фото')end
+  else
+   d:AddRectFilled(xy(.19,.35),xy(.81,.77),bright,6)
+   d:AddRectFilled(xy(.24,.40),xy(.76,.50),col(.18,.32,.42),3)
+   d:AddRectFilled(xy(.43,.31),xy(.57,.79),col(.90,.74,.43),3)
+   d:AddRectFilled(xy(.28,.55),xy(.39,.65),col(.70,.86,.97),2)
+   d:AddRectFilled(xy(.61,.55),xy(.72,.65),col(.70,.86,.97),2)
+  end
+  d:AddRect(p,xy(1,1),col(.37,.57,.72,.8),9,15,1)
+ end
+ local function card(key,title,kind,id,lines)
+  local w=math.max(100,imgui.GetContentRegionAvail().x-2);local height,img,textW,nameFont=N.cardHeight(w,title,lines)
+  local p=imgui.GetCursorScreenPos();local wp=imgui.GetWindowPos();local wh=imgui.GetWindowSize().y
+  -- Don't allocate textures or issue draw calls for offscreen cards.
+  if p.y+height>=wp.y-20 and p.y<=wp.y+wh+20 then
+   local d=imgui.GetWindowDrawList()
+   d:AddRectFilled(p,V(p.x+w,p.y+height),rgba(.065,.11,.17,.98),9)
+   d:AddRect(p,V(p.x+w,p.y+height),rgba(.34,.53,.69,.82),9,15,1)
+   d:AddRectFilledMultiColor(V(p.x+2,p.y+2),V(p.x+w-2,p.y+5),rgba(.30,.68,.86,.85),rgba(.82,.94,1,.7),rgba(.28,.50,.67,.15),rgba(.19,.35,.49,.15))
+   local thumb=V(p.x+9,p.y+11);local texture=getIcon(id)
+   if texture then
+    d:AddImage(texture,thumb,V(thumb.x+img,thumb.y+img),V(0,0),V(1,1),rgba(1,1,1,1))
+   else artwork(d,thumb,img,kind,key,title)end
+   imgui.SetCursorScreenPos(V(p.x+img+20,p.y+10))
+   imgui.BeginGroup()
+   uiSkins.reliefText(title,C(.91,.98,1,1),nameFont,textW,2)
+   if not texture then imgui.TextDisabled(kind=='house'and'Иллюстрация дома, не фото' or 'Иллюстрация, не фото')end
    for _,v in ipairs(lines)do imgui.TextWrapped(v.label..': '..v.value)end
    imgui.EndGroup()
   end
-  imgui.EndChild();imgui.PopStyleColor(2);imgui.Spacing()
+  imgui.SetCursorScreenPos(p);imgui.Dummy(V(w,height));imgui.Spacing()
  end
- local function pages(id,list,limit)
-  N.pageIndex=N.pageIndex or {};local max=math.max(1,math.ceil(#list/limit))
-  local page=math.max(1,math.min(max,N.pageIndex[id]or 1))
-  if imgui.Button('<##brooksPrev'..id,V(36,28))then page=math.max(1,page-1)end
-  imgui.SameLine();imgui.Text('Страница '..page..' / '..max);imgui.SameLine()
-  if imgui.Button('>##brooksNext'..id,V(36,28))then page=math.min(max,page+1)end
-  N.pageIndex[id]=page
-  local lo,hi=(page-1)*limit+1,math.min(#list,page*limit)
-  return lo,hi
+ N.drawCard=card
  end
+ local function card(...)return N.drawCard(...)end
+ function N.listRange(list)return 1,type(list)=='table'and #list or 0 end
  function N.page(id)
   N.scanHeader()
   local a=N.data
@@ -10757,7 +10781,7 @@ do
    if imgui.Button('Справочник охранников и аур##knowledgeSet')then tab=32 end
    headline('Твой сет',#a.set..' элементов')
    row('Среднее качество',a.setQuality);row('Модель скина',a.profile.skin);row('Данные сета',dt(a.setAt))
-   local lo,hi=pages(id,a.set,6)
+   local lo,hi=N.listRange(a.set)
    for i=lo,hi do local v=a.set[i];local l={}
     datum(l,'Класс',v.class);datum(l,'Заточка',v.enchant and '+'..v.enchant);datum(l,'Качество',v.rating);datum(l,'Прочность',v.strength);datum(l,'Сила',v.power);datum(l,'Цвет',v.color);datum(l,'Окраска',v.paint);datum(l,'Набор',v.setTag)
     if v.setHave and v.setAll then datum(l,'Собрано',v.setHave..' / '..v.setAll)end
@@ -10770,7 +10794,7 @@ do
    imgui.TextDisabled('Эффекты указаны по каждой вещи, без выдуманного суммирования.')
   elseif id==35 then
    headline('Транспорт',#a.cars..' машин')
-   row('Сохранено',dt(a.carsAt));local lo,hi=pages(id,a.cars,8)
+   row('Сохранено',dt(a.carsAt));local lo,hi=N.listRange(a.cars)
    for i=lo,hi do local v=a.cars[i];local l={}
     datum(l,'Статус',v.status or'Не указан');datum(l,'Модель в каталоге',v.iconId);datum(l,'Пробег',v.mileage);datum(l,'Номер',v.plate);datum(l,'Тюнинг',v.upgrades or'В сохранении нет');datum(l,'Характеристики',v.details or'В сохранении нет')
     card('car'..i,v.name,'car',v.iconId,l)
@@ -10788,7 +10812,7 @@ do
    local val=a.valuation or {rows={},known=0}
    row('Подтверждённые цены',val.known..' / '..#a.inventory)
    if val.known>0 then row('Рыночная сумма известных позиций',priceLabel(val.mid,curr))end
-   local lo,hi=pages(id,val.rows,12)
+   local lo,hi=N.listRange(val.rows)
    for i=lo,hi do local v,q=val.rows[i].v,val.rows[i].q;local l={}
     datum(l,'ID',v.id);datum(l,'Слот',v.slot);datum(l,'Количество',v.qty or'Не подтверждено');datum(l,'Заточка',v.enchant and '+'..v.enchant);datum(l,'Качество',v.quality);datum(l,'Прочность',v.condition)
     if q and type(q.mid)=='number' then datum(l,'Рыночная цена партии',priceLabel(q.mid,curr));if v.qty and v.qty>0 then datum(l,'За одну штуку',priceLabel(q.mid/v.qty,curr))end
@@ -10798,7 +10822,7 @@ do
   elseif id==38 then
    headline('История',#a.dates..' дней');local max=1
    for _,v in ipairs(a.dates)do if v.money and v.money>max then max=v.money end end
-   local lo,hi=pages(id,a.dates,12)
+   local lo,hi=N.listRange(a.dates)
    for i=lo,hi do local v=a.dates[i];local l={};datum(l,'Доход',v.money and priceLabel(v.money,'sa')or'Нет данных');datum(l,'Онлайн',v.online and math.floor(v.online/3600)..'ч '..math.floor(v.online%3600/60)..'м')
     card('stats'..i,v.day,'chart',nil,l);if v.money then imgui.PushStyleColor(imgui.Col.PlotHistogram,C(.25,.88,.46,1));imgui.ProgressBar(v.money/max,V(-1,13),'');imgui.PopStyleColor()end
    end
@@ -10959,7 +10983,7 @@ do
    imgui.SetNextWindowPos(V((sw-width)/2,(sh-height)/2),imgui.Cond.Always)
    imgui.SetNextWindowSize(V(width,height),imgui.Cond.Always);boot.center=false;boot.screenW=sw;boot.screenH=sh
   else imgui.SetNextWindowSize(V(width,height),imgui.Cond.FirstUseEver)end
-  if imgui.Begin(cfg.name..'###CriptoShewaMain',opened,imgui.WindowFlags.NoCollapse+imgui.WindowFlags.NoTitleBar)then
+  if imgui.Begin(cfg.name..'###CriptoShewaMain',opened,imgui.WindowFlags.NoCollapse+imgui.WindowFlags.NoTitleBar+(imgui.WindowFlags.NoScrollbar or 0)+(imgui.WindowFlags.NoScrollWithMouse or 0))then
    local N=uiSkins.vice;N.tick()
    local p=imgui.GetWindowPos();local size=imgui.GetWindowSize()
    P.backgroundDraw(p,size.x,size.y)
@@ -10971,7 +10995,7 @@ do
    P.sidebar(p,L)
    L=P.layout(size.x,size.y,tab)
    imgui.SetCursorScreenPos(V(p.x+L.bodyX,p.y+L.top))
-   if imgui.BeginChild('##penthouseContent',V(L.bodyW,L.mainH),true,0)then
+   if imgui.BeginChild('##penthouseContent'..tostring(tab),V(L.bodyW,L.mainH),true,imgui.WindowFlags.AlwaysVerticalScrollbar or 0)then
      uiSkins.reliefText(titles[tab]or'Настройки',C(.92,.97,1,1),uiSkins.winterTitleFont or headingFont,nil,3)
     imgui.Separator()
     if uiSkins.winterReadingFont then imgui.PushFont(uiSkins.winterReadingFont)end

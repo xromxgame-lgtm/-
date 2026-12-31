@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.33-brooks-scroll-cards')
+script_version('2.10.34-brooks-price-hotfix')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.33-brooks-scroll-cards',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.34-brooks-price-hotfix',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -2470,6 +2470,16 @@ end
   return result,why
  end
  pollUpdates=function()
+  -- The file watcher normally reloads automatically. A single delayed fallback avoids racing that watcher.
+  if updater.reloadAfter then
+   if os.time()>=updater.reloadAfter then
+    updater.reloadAfter=nil
+    local ok=pcall(function()thisScript():reload()end)
+    if not ok then updater.state='Версия сохранена. Перезагрузка BROOKS не удалась.'end
+   end
+   return
+  end
+  if updater.installed then return end
   if updater.remindAt and os.time()>=updater.remindAt and updater.available and not updater.busy then updater.popup=true;updater.remindAt=nil end
   if updater.request then local a=updater.request;updater.request=nil;if a=='install'then installUpdate()elseif a=='check'then updater.lastCheck=0;checkUpdates()end end
   if not updater.busy then if os.time()-updater.lastCheck>=180 then checkUpdates()end;return end
@@ -2490,8 +2500,7 @@ end
    if not ok then err(why);return end
    updater.available=false;updater.installed=true;updater.popup=false;updater.state='Обновление установлено. Перезагружаем только BROOKS...'
    boot:record('update-installed',m.version)
-   local ok=pcall(function()thisScript():reload()end)
-   if not ok then updater.state='Версия сохранена. Перезагрузка BROOKS не удалась.'end
+   updater.reloadAfter=os.time()+3
   end
  end
  boot.updateTick=pollUpdates
@@ -8447,8 +8456,8 @@ do
   imgui.PushItemWidth(math.max(120,math.min(440,imgui.GetContentRegionAvail().x)))
   imgui.InputTextWithHint('##centralPickupSearch','Найти предмет',K.find,ffi.sizeof(K.find));imgui.PopItemWidth()
   local term=priceFold(ffi.string(K.find))
-  if not view or view.term~=term or view.archive~=archive then
-   view={term=term,rows={},archive=archive};local pickupNames={}
+  if not view or view.term~=term or view.archive~=archive or view.archiveCount~=(archive and #archive or 0) then
+   view={term=term,rows={},archive=archive,archiveCount=archive and #archive or 0};local pickupNames={}
    for k,r in pairs(db.map)do
     pickupNames[priceFold(r.name)]=true
     if k:find(term,1,true)then view.rows[#view.rows+1]={label=r.name,from='pickup',row=r}end
@@ -8463,7 +8472,7 @@ do
   local first=math.max(1,math.min(#view.rows+1,math.floor((wp.y-p.y)/h)+1))
   local last=math.min(#view.rows,math.ceil((wp.y+wh-p.y)/h)+1)
   last=math.max(first-1,last)
-  imgui.PushStyleVar(imgui.StyleVar.ItemSpacing,V(0,0))
+  imgui.PushStyleVarVec2(imgui.StyleVar.ItemSpacing,V(0,0))
   if first>1 then imgui.Dummy(V(w,(first-1)*h))end
   local curr=id==0 and 'vc'or'sa'
   for i=first,last do

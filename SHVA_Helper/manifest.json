@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "2.10.40",
-  "size": 720305,
-  "sha256": "0c9681aee6fb2f0956a7e95ec318c82b29f638b4d083e798c9b4a9770cd369ac",
-  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/daf8a34173270de8aed2694d461e5527186181b8/SHVA_Helper/releases/BROOKS_Helper.lua",
-  "notes": "BROOKS Suite: пять отдельных рабочих областей Stats, Trader, Mining, Crafter и Tools, новая навигация и чистая компоновка без фонового арта, отдельные страницы крафта, майнинга, бизнеса, NFT и аренды. Полный набор внешних данных по фермам, аренде и NFT пока не подтверждён; ранее выпущенные функции сохранены."
+  "version": "2.10.41",
+  "size": 729709,
+  "sha256": "bfcfd8a588cf04f21b0d5371705b1e7c6e4a2b213084335cac1b264e3bbad2be",
+  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/91e0278d8b0b5f9f5f1724c6191412e7fd2533b7/SHVA_Helper/releases/BROOKS_Helper.lua",
+  "notes": "Личный журнал аренды: автоматически запоминает полученные игровые окна, объекты, комнаты, статус публикации и лимиты; история BTC/ASC и изменения баланса за 24 часа; наличие отдельных типов NFT. Данные привязаны к персонажу и серверу; все ранее выпущенные разделы сохранены. Майнинговая добыча пока не подтверждена."
 }

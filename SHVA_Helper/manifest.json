@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "2.10.33",
-  "size": 676265,
-  "sha256": "ef8fa87d7d33e3346fbe5d3ac47a675f277efdbc2b92abfb3b4dd1f30118ce6e",
-  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/59a74edb841cdf7517d197121c32ce9993a96e90/SHVA_Helper/releases/BROOKS_Helper.lua",
-  "notes": "Единый прокручиваемый список инвентаря, транспорта, имущества и сета; иллюстрации каждой карточки; автоматическое чтение открытых страниц ЦР и отдельное обновление открытого архива цен."
+  "version": "2.10.34",
+  "size": 676665,
+  "sha256": "9038a1c0a95cd28913ea335c9703716965f7a577c40d6daab042c97b4b1ae71d",
+  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/ab75c0a3b013b4882f3b46711c757f9534405dfc/SHVA_Helper/releases/BROOKS_Helper.lua",
+  "notes": "Исправление ошибки отрисовки цен ЦР в mimgui, обновление списка при загрузке архива, отложенная однократная перезагрузка для будущих обновлений."
 }

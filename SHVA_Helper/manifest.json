@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "2.10.39",
-  "size": 715666,
-  "sha256": "9a001ccc06e00fab9d63d1ace26cf3463dd333f07d02d52328d531b18a3b45e5",
-  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/cc2d54b37f5c8c07c45daf082fa8f719129695c1/SHVA_Helper/releases/BROOKS_Helper.lua",
-  "notes": "Пассивное автосканирование при входе, профиль с документами и валютами, статистика по периодам, манекен с выносками и бонусами сета, тайники и история выпадений. Скупка и ранее выпущенные функции сохранены."
+  "version": "2.10.40",
+  "size": 720305,
+  "sha256": "0c9681aee6fb2f0956a7e95ec318c82b29f638b4d083e798c9b4a9770cd369ac",
+  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/daf8a34173270de8aed2694d461e5527186181b8/SHVA_Helper/releases/BROOKS_Helper.lua",
+  "notes": "BROOKS Suite: пять отдельных рабочих областей Stats, Trader, Mining, Crafter и Tools, новая навигация и чистая компоновка без фонового арта, отдельные страницы крафта, майнинга, бизнеса, NFT и аренды. Полный набор внешних данных по фермам, аренде и NFT пока не подтверждён; ранее выпущенные функции сохранены."
 }

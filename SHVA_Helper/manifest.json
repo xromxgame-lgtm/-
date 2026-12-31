@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "2.10.32",
-  "size": 674337,
-  "sha256": "645a7889a341fe386969e3bb60c076fe26f4216c52029b3a5f46741750a4cd08",
-  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/e2278f65d5a58f892d1585d219047f2c76e81687/SHVA_Helper/releases/BROOKS_Helper.lua",
-  "notes": "Распознавание всех 34 PC-серверов, отдельная карта подарков (165 опубликованных приблизительных точек), маршрут и калькулятор."
+  "version": "2.10.33",
+  "size": 676265,
+  "sha256": "ef8fa87d7d33e3346fbe5d3ac47a675f277efdbc2b92abfb3b4dd1f30118ce6e",
+  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/59a74edb841cdf7517d197121c32ce9993a96e90/SHVA_Helper/releases/BROOKS_Helper.lua",
+  "notes": "Единый прокручиваемый список инвентаря, транспорта, имущества и сета; иллюстрации каждой карточки; автоматическое чтение открытых страниц ЦР и отдельное обновление открытого архива цен."
 }

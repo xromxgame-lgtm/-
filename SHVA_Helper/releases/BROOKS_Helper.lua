@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.39-brooks-dashboard')
+script_version('2.10.40-brooks-suite')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.39-brooks-dashboard',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.40-brooks-suite',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -11034,16 +11034,16 @@ do
   -- Don't allocate textures or issue draw calls for offscreen cards.
   if p.y+height>=wp.y-20 and p.y<=wp.y+wh+20 then
    local d=imgui.GetWindowDrawList()
-   d:AddRectFilled(p,V(p.x+w,p.y+height),rgba(.065,.11,.17,.98),9)
-   d:AddRect(p,V(p.x+w,p.y+height),rgba(.34,.53,.69,.82),9,15,1)
-   d:AddRectFilledMultiColor(V(p.x+2,p.y+2),V(p.x+w-2,p.y+5),rgba(.30,.68,.86,.85),rgba(.82,.94,1,.7),rgba(.28,.50,.67,.15),rgba(.19,.35,.49,.15))
+   d:AddRectFilled(p,V(p.x+w,p.y+height),rgba(.095,.116,.145,1),8)
+   d:AddRect(p,V(p.x+w,p.y+height),rgba(.23,.29,.37,.85),8,15,1)
+
    local thumb=V(p.x+9,p.y+11);local texture=getIcon(id)
    if texture then
     d:AddImage(texture,thumb,V(thumb.x+img,thumb.y+img),V(0,0),V(1,1),rgba(1,1,1,1))
    else artwork(d,thumb,img,kind,key,title)end
    imgui.SetCursorScreenPos(V(p.x+img+20,p.y+10))
    imgui.BeginGroup()
-   uiSkins.reliefText(title,C(.91,.98,1,1),nameFont,textW,2)
+   uiSkins.reliefText(title,C(.91,.96,1,1),nameFont,textW,0)
    if not texture then imgui.TextDisabled(kind=='house'and'Иллюстрация дома, не фото' or 'Иллюстрация, не фото')end
    for _,v in ipairs(lines)do imgui.TextWrapped(v.label..': '..v.value)end
    imgui.EndGroup()
@@ -11353,41 +11353,45 @@ do
  uiSkins.penthouse=P
  local V,C=imgui.ImVec2,imgui.ImVec4
  local function rgba(r,g,b,a)return imgui.GetColorU32Vec4(C(r,g,b,a or 1))end
- local nav={{'Инвентарь',37,'bag'},{'Мой сет',34,'set'},{'Имущество',36,'house'},{'Транспорт',35,'car'},{'Цены',8,'price'},{'Скупка',43,'price'},{'Статистика',38,'stats'},{'Тайники',44,'bag'},{'Профиль',39,'person'},{'Настройки',10,'gear'},{'Карта подарков',42,'bag'},{'Калькулятор',41,'calc'},{'Все функции',40,'all'}}
+ local groups={
+  {name='STATS',label='Аккаунт',home=39,items={{'Мой профиль',39,'person'},{'Статистика',38,'stats'},{'Мой сет',34,'set'},{'Тайники',44,'bag'},{'Бизнесы',47,'house'},{'НФТ',48,'bag'},{'Аренда',49,'house'},{'Имущество',36,'house'},{'Транспорт',35,'car'},{'Инвентарь',37,'bag'},{'Аксессуары',23,'set'},{'Пейдей',13,'stats'}}},
+  {name='TRADER',label='Торговля',home=8,items={{'Рыночные цены',8,'price'},{'Скупка',43,'price'},{'Лавка',27,'price'},{'Склад',26,'bag'},{'Продажи',31,'price'},{'Логи',28,'stats'},{'История цен',12,'stats'},{'Оценка обмена',29,'price'},{'Калькулятор',41,'calc'},{'Умный рынок',21,'price'},{'Сканер лавок',20,'bag'},{'Оценка инвентаря',33,'bag'},{'АвтоБазар',18,'car'},{'Донат-скидки',25,'price'}}},
+  {name='MINING',label='Майнинг',home=45,items={{'Майнинг',45,'stats'},{'База знаний',32,'all'}}},
+  {name='CRAFTER',label='Крафт',home=46,items={{'Крафты и попытки',46,'set'},{'Инвентарь',37,'bag'},{'Склад',26,'bag'}}},
+  {name='TOOLS',label='Инструменты',home=40,items={{'Все функции',40,'all'},{'Карта подарков',42,'bag'},{'Серверы и очереди',11,'stats'},{'Telegram',24,'gear'},{'Настройки',10,'gear'},{'База знаний',32,'all'}}}
+ }
+ local function groupOf(id,preferred)
+  if groups[preferred or 0]then for _,v in ipairs(groups[preferred].items)do if v[2]==id then return preferred end end end
+  for i,g in ipairs(groups)do for _,v in ipairs(g.items)do if v[2]==id then return i end end end
+  return 5
+ end
+ P.groups=groups;P.groupOf=groupOf;P.activeGroup=1
  local actions={{'Профиль',39},{'Мой сет',34},{'Транспорт',35},{'Имущество',36},{'Инвентарь',37},{'Статистика',38},{'Тайники',44},{'Пейдей',13},{'Telegram',24},{'Средние цены',8},{'История цен',12},{'Умный рынок',21},{'Сканер лавок',20},{'Оценка обмена',29},{'Склад',26},{'Скупка',43},{'Лавка',27},{'Логи',28},{'История продаж',31},{'АвтоБазар',18},{'Донат-скидки',25},{'Аксессуары',23},{'Очереди серверов',11},{'Прямой скан инвентаря',33},{'База знаний',32},{'Карта подарков',42},{'Калькулятор',41}}
- local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[44]='Тайники',[9]='Мой сет'}
+ local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[44]='Тайники',[45]='Майнинг',[46]='Крафты',[47]='Бизнесы',[48]='НФТ',[49]='Аренда',[9]='Мой сет'}
  function P.layout(w,h,active)
-  local gap=12
-  local top=64
-  local bottom=32
-  local side=math.max(145,math.min(212,math.floor(w*.19)))
-   local art=w>=1080 and math.floor(w*.065)or 0
-  local bodyX=gap+side+gap+art
-  local bodyW=math.max(100,w-bodyX-gap)
-  local bodyH=math.max(100,h-top-bottom)
-  local calc=false
-  return {side=side,top=top,bodyX=bodyX,bodyW=bodyW,bodyH=bodyH,calc=calc,mainH=calc and bodyH-237 or bodyH,calcH=225,gap=gap}
+  local gap=12;local top=106;local bottom=31
+  local side=math.max(138,math.min(214,math.floor(w*.205)))
+  local bodyX=gap+side+gap;local bodyW=math.max(100,w-bodyX-gap);local bodyH=math.max(100,h-top-bottom)
+  return {side=side,top=top,bodyX=bodyX,bodyW=bodyW,bodyH=bodyH,calc=false,mainH=bodyH,gap=gap}
  end
  function P.backgroundDraw(p,w,h)
   local d=imgui.GetWindowDrawList()
-  d:AddRectFilled(p,V(p.x+w,p.y+h),rgba(.055,.085,.13,1),12)
-  if P.background==nil then
-   local ok,tex=pcall(imgui.CreateTextureFromFile,getWorkingDirectory()..'/config/Cripto_Shewa/penthouse.jpg')
-   P.background=ok and tex or false
-  end
-  if P.background and cfg.artwork~=false then
-   local texAspect=1280/720;local aspect=w/h
-   local u,v=1,1;if aspect>texAspect then v=texAspect/aspect else u=aspect/texAspect end
-   d:AddImage(P.background,p,V(p.x+w,p.y+h),V((1-u)/2,(1-v)/2),V((1+u)/2,(1+v)/2),rgba(1,1,1,1))
-  end
-  d:AddRectFilledMultiColor(p,V(p.x+w,p.y+h),rgba(.03,.05,.10,.28),rgba(.02,.045,.08,.18),rgba(.025,.045,.08,.34),rgba(.025,.04,.07,.48))
-   d:AddRectFilled(p,V(p.x+w,p.y+55),rgba(.035,.06,.10,.96),12)
-   d:AddRectFilledMultiColor(V(p.x+4,p.y+4),V(p.x+w-4,p.y+54),rgba(.13,.23,.35,.85),rgba(.035,.075,.13,.92),rgba(.035,.07,.12,.94),rgba(.07,.13,.22,.9))
-   d:AddLine(V(p.x+12,p.y+3),V(p.x+w-12,p.y+3),rgba(.70,.88,1,.35),1)
-  d:AddLine(V(p.x+14,p.y+55),V(p.x+w-14,p.y+55),rgba(.79,.88,1,.55),1)
-  if cfg.animation~=false then
-   local t=clockSeconds()
-   for i=1,24 do local x=p.x+(i*97+t*(1+i%3))%w;local y=p.y+57+(i*53+t*(5+i%5))%math.max(1,h-90);d:AddCircleFilled(V(x,y),1+i%2*.5,rgba(.92,.97,1,.23),8)end
+  d:AddRectFilled(p,V(p.x+w,p.y+h),rgba(.052,.064,.085,1),10)
+  d:AddRectFilled(p,V(p.x+w,p.y+50),rgba(.088,.108,.14,1),10)
+  d:AddRectFilled(V(p.x,p.y+50),V(p.x+w,p.y+99),rgba(.064,.078,.10,1),0)
+  d:AddLine(V(p.x+12,p.y+99),V(p.x+w-12,p.y+99),rgba(.31,.38,.45,.9),1)
+ end
+ function P.moduleBar(p,w)
+  local group=groupOf(tab,P.activeGroup);P.activeGroup=group
+  imgui.SetCursorScreenPos(V(p.x+12,p.y+57))
+  local gap=7;local ww=math.max(66,math.floor((w-24-gap*4)/5))
+  for i,g in ipairs(groups)do
+   if i>1 then imgui.SameLine(0,gap)end
+   if i==group then imgui.PushStyleColor(imgui.Col.Button,C(.27,.40,.54,1));imgui.PushStyleColor(imgui.Col.Text,C(1,1,1,1))end
+   local hit=imgui.Button(g.name..'##suiteModule'..i,V(ww,34))
+   if i==group then imgui.PopStyleColor(2)end
+   if imgui.IsItemHovered() then imgui.SetTooltip('%s',g.label)end
+   if hit then P.activeGroup=i;tab=g.home end
   end
  end
  local function icon(d,k,x,y,col)
@@ -11420,14 +11424,14 @@ do
   if hit then tab=v[2]end
  end
  function P.sidebar(pos,L)
+  local g=groups[groupOf(tab,P.activeGroup)]
   imgui.SetCursorScreenPos(V(pos.x+L.gap,pos.y+L.top))
   if imgui.BeginChild('##penthouseSide',V(L.side,L.bodyH),true,0)then
-   imgui.TextColored(C(.74,.86,1,1),'LOS SANTOS')
+   imgui.TextColored(C(.67,.77,.89,1),g.label)
    imgui.Separator()
-   local row=math.max(26,math.min(40,math.floor((L.bodyH-75)/#nav)-6))
+   local row=math.max(28,math.min(34,math.floor((L.bodyH-54)/#g.items)-5))
    local w=imgui.GetContentRegionAvail().x
-   for _,v in ipairs(nav)do P.navButton(v,w,row)end
-   imgui.Spacing();imgui.TextDisabled('Зимний сезон')
+   for _,v in ipairs(g.items)do P.navButton(v,w,row)end
   end;imgui.EndChild()
  end
  function P.calculate(qty,unit)
@@ -11468,9 +11472,54 @@ do
   imgui.SameLine();if imgui.SmallButton(a.currency=='sa'and '$##pentCur'or'VC$##pentCur')then a.currency=a.currency=='sa'and'vc'or'sa'end
   if full and imgui.Button('Проверка сделки и Умный рынок##pentFullCalc',V(-1,34))then tab=21 end
  end
+ function P.modulePage(id)
+  local N=uiSkins.vice;local a=N.data
+  local function value(v)return v~=nil and tostring(v)or'Нет данных' end
+  local function tile(key,title,rows,kind,iconId)
+   local l={};for _,v in ipairs(rows)do l[#l+1]={label=v[1],value=value(v[2])}end
+   N.drawCard(key,title,kind or'bag',iconId,l)
+  end
+  if id==46 then
+   local J=uiSkins.craftJournal;local T=uiSkins.toolsHub
+   local rows=J and J.liveRows()or{}
+   local U=T and T.recipeTools
+   if not U then imgui.TextWrapped('Журнал крафта недоступен.');return end
+   local list,total,yes,no=U.recordedCrafts(rows)
+   tile('craft-summary','Результаты крафта',{{'Попытки',total},{'Успешно',yes},{'Неудачно',no},{'Фактический успех',total>0 and string.format('%.1f%%',yes*100/total)or nil}},'chart')
+   imgui.TextDisabled('Личный журнал BROOKS. Фактическая доля успеха, не шанс рецепта.')
+   for i,v in ipairs(list)do tile('craft'..i,v.name,{{'Удачи',v.yes},{'Неудачи',v.no},{'Последняя попытка',v.ts and os.date('%d.%m %H:%M',v.ts)}},'bag',N.iconByName(v.name))end
+   if #list==0 then imgui.TextWrapped('Попытки появятся после игровых уведомлений о крафте.')end
+   if T.views and T.views[1]and imgui.CollapsingHeader('Материалы и планы##suiteCraft')then T.views[1]()end
+   return
+  end
+  N.scanHeader()
+  if not a then imgui.TextWrapped('После определения персонажа здесь появятся его данные.');return end
+  local profile=a.profile or{};local d=a.dashboard and a.dashboard.profile or{}
+  if id==45 then
+   tile('mining-bal','Криптовалюта персонажа',{{'BTC',profile.btc},{'ASC',profile.asc},{'Сохранено',profile.coinsAt and os.date('%d.%m %H:%M',profile.coinsAt)}},'chart')
+   imgui.TextWrapped('Баланс не является доходом фермы. Показатели оборудования, охлаждения и добычи пока не получены из подтверждённого снимка.')
+   if imgui.Button('Имущество##suiteMiningProperty',V(-1,34))then tab=36 end
+  elseif id==47 then
+   imgui.TextWrapped('Имущество и подтверждённые сведения о бизнесах.')
+   local count=0
+   for i,v in ipairs(a.props or{})do
+    local name=v.name or'';local m=name:lower()
+    if m:find('бизнес',1,true)or name:find('Бизнес',1,true)then count=count+1;tile('biz'..i,name,{{'Сведения',v.details}},'house')end
+   end
+   if count==0 then imgui.TextWrapped('Подтверждённых записей о бизнесах в снимке нет. Это не означает, что бизнесов нет.')end
+   if imgui.Button('Открыть имущество##suiteBiz',V(-1,34))then tab=36 end
+  elseif id==48 then
+   tile('nft-count','НФТ-контейнеры',{{'Подтверждённое количество видов',d.nft}},'bag')
+   imgui.TextWrapped('Состав, доход и таймеры отдельных контейнеров пока не подтверждены.')
+  elseif id==49 then
+   imgui.TextWrapped('Имущество из личного сохранения. Данные аренды появляются только при подтверждённом источнике; наличие дома не означает, что он сдаётся.')
+   if imgui.Button('Дома и имущество##suiteRent',V(-1,34))then tab=36 end
+  end
+ end
  function P.content()
   local N=uiSkins.vice
-  if (tab>=34 and tab<=39) or tab==44 then
+  if tab>=45 and tab<=49 then P.modulePage(tab)
+  elseif (tab>=34 and tab<=39) or tab==44 then
    N.page(tab)
    elseif tab==43 then uiSkins.trader.buyDraw()
    elseif tab==42 then uiSkins.trader.presentDraw()
@@ -11490,12 +11539,12 @@ do
   return opened[0]
  end,function(player)
   player.HideCursor=false;player.LockPlayer=true
-  if tab==0 then tab=37 end
-  boot.guiStage='penthouse-'..tostring(tab)
+  if tab==0 then tab=39 end
+  boot.guiStage='suite-'..tostring(tab)
   theme();themeDirty=false
   local sw,sh=getScreenResolution()
-  local width,height=math.min(1240,sw-32),math.min(800,sh-32)
-  local colors={{'WindowBg',.04,.065,.11,1},{'ChildBg',.075,.125,.2,.84},{'Border',.70,.83,.98,.70},{'Text',.95,.97,1,1},{'TextDisabled',.72,.82,.94,1},{'Button',.19,.29,.42,.9},{'ButtonHovered',.32,.48,.67,.98},{'ButtonActive',.42,.63,.85,1},{'FrameBg',.09,.16,.25,.94},{'FrameBgHovered',.17,.28,.42,1},{'FrameBgActive',.28,.42,.57,1},{'Header',.15,.25,.38,.9},{'HeaderHovered',.26,.39,.57,1},{'HeaderActive',.35,.53,.71,1},{'Separator',.56,.72,.9,.55},{'ScrollbarBg',.06,.10,.16,.8},{'ScrollbarGrab',.39,.53,.69,.8}}
+  local width,height=math.min(1280,sw-32),math.min(820,sh-32)
+  local colors={{'WindowBg',.052,.064,.085,1},{'ChildBg',.082,.100,.125,1},{'Border',.26,.31,.39,.75},{'Text',.94,.95,.97,1},{'TextDisabled',.67,.72,.80,1},{'Button',.145,.19,.25,1},{'ButtonHovered',.24,.33,.44,1},{'ButtonActive',.31,.41,.54,1},{'FrameBg',.105,.14,.19,1},{'FrameBgHovered',.17,.23,.32,1},{'FrameBgActive',.24,.33,.45,1},{'Header',.16,.21,.29,1},{'HeaderHovered',.23,.31,.42,1},{'HeaderActive',.30,.39,.51,1},{'Separator',.26,.33,.42,.7},{'ScrollbarBg',.06,.08,.11,1},{'ScrollbarGrab',.36,.45,.56,.9}}
   for _,v in ipairs(colors)do imgui.PushStyleColor(imgui.Col[v[1]],C(v[2],v[3],v[4],v[5]))end
   if boot.center or boot.screenW~=sw or boot.screenH~=sh then
    imgui.SetNextWindowPos(V((sw-width)/2,(sh-height)/2),imgui.Cond.Always)
@@ -11506,19 +11555,23 @@ do
    local p=imgui.GetWindowPos();local size=imgui.GetWindowSize()
    P.backgroundDraw(p,size.x,size.y)
    imgui.SetCursorScreenPos(V(p.x+15,p.y+12))
-    uiSkins.reliefText('BROOKS HELPER',C(.94,.98,1,1),uiSkins.winterTitleFont or headingFont,nil,3)
-   imgui.SameLine();imgui.TextColored(C(.75,.86,.99,1),'  /  СНЕЖНЫЙ ПЕНТХАУС')
-   imgui.SetCursorScreenPos(V(p.x+size.x-52,p.y+10));if imgui.Button('X##pentClose',V(37,34))then opened[0]=false end
+   if headingFont then imgui.PushFont(headingFont)end
+   imgui.TextColored(C(.95,.97,1,1),'BROOKS  /  SUITE')
+   if headingFont then imgui.PopFont()end
+   local a=N.data
+   if a then imgui.SameLine();imgui.TextColored(C(.66,.81,.94,1),'   '..tostring(a.nick or '')..'  •  '..tostring(a.serverName or ''))end
+   imgui.SetCursorScreenPos(V(p.x+size.x-52,p.y+8));if imgui.Button('X##pentClose',V(37,34))then opened[0]=false end
+   P.moduleBar(p,size.x)
    local L=P.layout(size.x,size.y,tab)
    P.sidebar(p,L)
    L=P.layout(size.x,size.y,tab)
    imgui.SetCursorScreenPos(V(p.x+L.bodyX,p.y+L.top))
    if imgui.BeginChild('##penthouseContent'..tostring(tab),V(L.bodyW,L.mainH),true,imgui.WindowFlags.AlwaysVerticalScrollbar or 0)then
-     uiSkins.reliefText(titles[tab]or'Настройки',C(.92,.97,1,1),uiSkins.winterTitleFont or headingFont,nil,3)
+     if headingFont then imgui.PushFont(headingFont)end;imgui.TextWrapped(titles[tab]or'Настройки');if headingFont then imgui.PopFont()end
     imgui.Separator()
-    if uiSkins.winterReadingFont then imgui.PushFont(uiSkins.winterReadingFont)end
+
     P.content()
-    if uiSkins.winterReadingFont then imgui.PopFont()end
+
    end;imgui.EndChild()
    if L.calc then
     local cw=math.min(L.bodyW,450)
@@ -11526,9 +11579,9 @@ do
     if imgui.BeginChild('##penthouseCalc',V(cw,L.calcH),true,0)then P.calculator(false)end;imgui.EndChild()
    end
    imgui.SetCursorScreenPos(V(p.x+14,p.y+size.y-24))
-   imgui.TextColored(C(.76,.87,1,1),feedback~=''and feedback or(keyName()..'   /   PENTHOUSE   /   '..releaseVersion))
+   imgui.TextColored(C(.76,.87,1,1),feedback~=''and feedback or(keyName()..'   /   BROOKS SUITE   /   '..releaseVersion))
    boot.textInputActive=imgui.GetIO().WantTextInput==true or imgui.IsAnyItemActive()==true
-   if not boot.menuDrawn then boot.menuDrawn=true;boot:record('menu-drawn','Penthouse window completed first draw')end
+   if not boot.menuDrawn then boot.menuDrawn=true;boot:record('menu-drawn','Suite window completed first draw')end
   end
   imgui.End();imgui.PopStyleColor(#colors)
  end)

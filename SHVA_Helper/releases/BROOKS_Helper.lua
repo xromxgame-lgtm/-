@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.34-brooks-price-hotfix')
+script_version('2.10.36-brooks-buy-planner')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.34-brooks-price-hotfix',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.36-brooks-buy-planner',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -9620,6 +9620,183 @@ do
   if #rows==0 then imgui.TextDisabled('План пуст. Добавь товар, стоимость и количество.')end
   imgui.TextWrapped('Это личный план. Ничего не выставляется на продажу автоматически.')
  end
+ -- BROOKS buy-order planner. All game actions stay with the player.
+ do
+ local B={rows={},status='',budget=nil,owner=nil,preset='',editing=nil,catalog=nil,results=nil}
+ T.buy=B
+ local MAX=120
+ local function amount(v,lo,hi)
+  if type(v)=='string'then v=v:gsub('%s','');if not v:match('^%d+$')then return end end
+  if type(v)=='number'or type(v)=='string'then v=tonumber(v);if v and v==math.floor(v)and v>=lo and v<=hi then return v end end
+ end
+ function T.buyRow(raw)
+  if type(raw)~='table'or type(raw.name)~='string'or #raw.name==0 or #raw.name>180 or raw.name:find('[%c]')then return end
+  local id=raw.id~=nil and amount(raw.id,1,2000000)or nil;if raw.id~=nil and not id then return end
+  local qty,price=amount(raw.qty,1,100000),amount(raw.price,1,1e12)
+  local filled=amount(raw.filled or 0,0,qty or 0)
+  if not qty or not price or filled==nil or qty*price>1e15 then return end
+  return {id=id,name=raw.name,qty=qty,price=price,filled=filled}
+ end
+ function T.buyTotals(list,budget)
+  local total,remaining,units,filled=0,0,0,0
+  for _,raw in ipairs(list or{})do
+   local r=T.buyRow(raw);if not r then return end
+   total=total+r.qty*r.price;remaining=remaining+(r.qty-r.filled)*r.price;units=units+r.qty;filled=filled+r.filled
+   if total>1e15 then return end
+  end
+  local cash=amount(budget,0,1e15)
+  return {total=total,remaining=remaining,units=units,filled=filled,cash=cash,balance=cash and cash-remaining or nil,allowed=cash~=nil and cash>=remaining}
+ end
+ function T.buyValidate(raw,reset)
+  if type(raw)~='table'or raw.version~=1 or type(raw.rows)~='table'or #raw.rows>MAX then return end
+  local list,seen={},{}
+  for index,v in ipairs(raw.rows)do
+   local r=T.buyRow(v);if not r then return end
+   local key=r.id and 'id:'..r.id or 'name:'..priceFold(r.name)
+   if seen[key]then return end;seen[key]=true
+   if reset then r.filled=0 end;list[index]=r
+  end
+  local count=0;for k in pairs(raw.rows)do if type(k)~='number'or k%1~=0 or k<1 or k>#list then return end;count=count+1 end
+  if count~=#list or not T.buyTotals(list,nil)then return end
+  return list
+ end
+ function T.buyMove(list,i,dir)
+  if dir~=1 and dir~=-1 then return false end
+  if not amount(i,1,#list)or not list[i+dir]then return false end
+  list[i],list[i+dir]=list[i+dir],list[i];return true
+ end
+ function T.buyCatalog(raw)
+  local out={}
+  for k,v in pairs(type(raw)=='table'and raw or{})do
+   local id=amount(k,1,2000000);local name=type(v)=='table'and v[1]
+   if id and type(name)=='string'and #name>0 and #name<=180 and not name:find('[%c]')then out[#out+1]={id=id,name=name,fold=priceFold(name)}end
+   if #out>=22000 then break end
+  end
+  table.sort(out,function(a,b)if a.fold==b.fold then return a.id<b.id end;return a.fold<b.fold end)
+  return out
+ end
+ function T.buySearch(list,query,limit)
+  local out={};local term=priceFold(query or'');local exact=amount(term,1,2000000)
+  if #term<2 and not exact then return out,0 end
+  local total=0;for _,r in ipairs(list or{})do if (exact and r.id==exact)or (not exact and r.fold:find(term,1,true))then total=total+1;if #out<(limit or 60)then out[#out+1]=r end end end
+  return out,total
+ end
+ local function save()
+  if not B.path then return false end
+  if writeJsonFile(B.path,{version=1,rows=B.rows,budget=B.budget},1048576)then return true end
+  B.status='Не удалось сохранить. Предыдущий файл не меняю.';return false
+ end
+ local function bindBuy()
+  local srv=uiSkins.toolsHub.serverId();local own=payday.current and payday.current.owner
+  if not own or srv==nil then B.owner=nil;B.path=nil;B.rows={};B.budget=nil;B.editing=nil;return end
+  local key=own..':'..srv
+  if key~=B.owner then
+   B.owner=key;B.path=root..'/buy_plan_v1_'..sha256(key):sub(1,24)..'.json';B.rows={};B.budget=nil;B.editing=nil;B.selected=nil;B.status='';B.term=nil;B.results=nil
+   for _,k in ipairs({'buyname','buyqty','buyprice','buybudget','buysearch','buypreset','buyfilled'})do put(k,'')end
+   local r=readJsonFile(B.path,1048576);local rows=T.buyValidate(r,false)
+   if rows then B.rows=rows;B.budget=amount(r.budget,0,1e15);if B.budget then put('buybudget',B.budget)end end
+  end
+  return srv
+ end
+ local function selectRow(r,index)
+  B.editing=index;B.selected=r and r.id or nil;B.selectedName=r and r.name or nil;put('buyname',r and r.name or'');put('buyqty',r and r.qty or'');put('buyprice',r and r.price or'');put('buyfilled',r and r.filled or 0)
+ end
+ local function presetPath(name)
+  if type(name)~='string'or #name<1 or #name>32 or not name:match('^[%w_-]+$')then return end
+  return root..'/brooks_buy_preset_'..name..'.json'
+ end
+ function T.buyPresetFile(name)return presetPath(name)end
+ local buyIcons={};local buyIconCount=0
+ local function buyIcon(id)
+  if not amount(id,1,2000000)or buyIconCount>=120 then return end
+  if buyIcons[id]==nil then
+   local path=getWorkingDirectory()..'/config/Cripto_Shewa/scan-icons-v1/'..id..'.png'
+   local ok,t=pcall(imgui.CreateTextureFromFile,path);buyIcons[id]=ok and t or false
+   if buyIcons[id]then buyIconCount=buyIconCount+1 end
+  end
+  return buyIcons[id]or nil
+ end
+ function T.buyDraw()
+  local srv=bindBuy();if srv==nil then imgui.TextWrapped('Войди в игру, чтобы открыть свой план скупки.');return end
+  local c=srv==0 and'vc'or'sa'
+  imgui.TextColored(green,'СКУПКА • БЮДЖЕТ И СПИСОК')
+  imgui.TextWrapped('Готовь список по игровому каталогу. Количество и цену вводишь один раз. Игровые заявки выставляешь вручную; прогресс отмечаешь после покупки.')
+  local budgetText=input('buybudget','Деньги на скупку (сейчас)',260)
+  if imgui.Button('Сохранить бюджет##buy_budget')then local v=amount(budgetText,0,1e15);if v then local old=B.budget;B.budget=v;if not save()then B.budget=old else B.status='Бюджет сохранён.'end else B.status='Введи целое количество игровой валюты.'end end
+  local sum=T.buyTotals(B.rows,B.budget)
+  if sum then imgui.TextWrapped('План: '..money(sum.total,c)..'   ·   Осталось купить на '..money(sum.remaining,c));textColor(sum.balance~=nil and('Остаток бюджета: '..signed(sum.balance,c))or'Бюджет не задан.',sum.balance);imgui.TextWrapped('Предметы: '..sum.filled..' / '..sum.units..' (отмечено вручную)') end
+  if imgui.Button('Обновить каталог##buycat')or B.catalog==nil then
+   B.catalog=T.buyCatalog(readJsonFile(root..'/my-stuff-catalog-v1.json',1048576)or{});B.term=nil;B.results=nil
+  end
+  imgui.TextDisabled('Локальный игровой каталог: '..#B.catalog..' позиций; наличие в лавке проверяй в игре.')
+  local query=input('buysearch','Название или ID предмета',350)
+  if B.term~=query or not B.results then B.term=query;B.results,B.matches=T.buySearch(B.catalog,query,60)end
+  if #B.results>0 then
+   imgui.TextDisabled('Найдено '..B.matches..'; показано '..#B.results..'. Уточни поиск по названию или ID.')
+   for _,v in ipairs(B.results)do if imgui.Button(v.name..'  [ID '..v.id..']##buycat'..v.id,V(-1,28))then selectRow({id=v.id,name=v.name},nil)end end
+  elseif query~='' then imgui.TextDisabled('Нет совпадений. Можно ввести название вручную.')end
+  imgui.Separator()
+  imgui.TextColored(green,B.editing and 'ИЗМЕНИТЬ ПОЗИЦИЮ' or 'НОВАЯ ПОЗИЦИЯ')
+  local title=input('buyname','Название предмета',420);local qty=input('buyqty','Количество',150);imgui.SameLine();local price=input('buyprice','Цена за штуку',220)
+  if B.editing then input('buyfilled','Уже куплено (отметить вручную)',220)end
+  local filled=nil
+  -- The editable buffer is used directly, without a second input field.
+  if B.editing then filled=buf.buyfilled and trim(ffi.string(buf.buyfilled))or '0' end
+  local selected=B.selected;if selected and B.selectedName~=title then selected=nil end
+  local r=T.buyRow({id=selected,name=title,qty=qty,price=price,filled=filled or 0})
+  local quote;local pickup=uiSkins.pickupPrices
+  if title~=''and pickup and type(pickup.smartQuote)=='function'then local ok,v=pcall(pickup.smartQuote,srv,title,c,os.time());if ok then quote=v end end
+  if quote then imgui.TextDisabled('Последняя подтверждённая цена ЦР: '..money(quote,c));if imgui.SmallButton('Подставить цену ЦР##buyquote')then put('buyprice',quote)end end
+  if r then imgui.TextWrapped('Стоимость позиции: '..money(r.qty*r.price,c))end
+  if imgui.Button((B.editing and 'Сохранить позицию' or'Добавить в список')..'##buyadd',V(-1,36))then
+   if not r then B.status='Проверь название, количество, цену и купленное количество.'
+   elseif #B.rows>=MAX and not B.editing then B.status='Лимит '..MAX..' позиций.'
+   else
+    local index=B.editing or #B.rows+1;local old=B.rows[index];B.rows[index]=r
+    local valid=T.buyValidate({version=1,rows=B.rows},false)
+    local plan=T.buyTotals(B.rows,B.budget)
+    if not valid or not plan then B.rows[index]=old;B.status='Дубликат или превышен допустимый размер плана.'
+    elseif B.budget~=nil and not plan.allowed then B.rows[index]=old;B.status='Скупка превышает введённый бюджет.'
+    elseif save()then B.status='Позиция сохранена.';selectRow(nil,nil)
+    else B.rows[index]=old end
+   end
+  end
+  if B.editing and imgui.Button('Отмена##buycancel')then selectRow(nil,nil)end
+  imgui.Separator();imgui.TextColored(green,'СПИСОК ДЛЯ СКУПКИ')
+  local action,index=nil,nil
+  for i,v in ipairs(B.rows)do
+   local tex=buyIcon(v.id);if tex then imgui.Image(tex,V(44,44));imgui.SameLine()end
+   imgui.TextWrapped(i..'. '..v.name..' — '..v.qty..' × '..money(v.price,c)..' = '..money(v.qty*v.price,c))
+   imgui.TextDisabled('Куплено '..v.filled..' / '..v.qty..' · осталось '..(v.qty-v.filled))
+   if imgui.SmallButton('Править##buyedit'..i)then selectRow(v,i)end;imgui.SameLine()
+   if imgui.SmallButton('Вверх##buyup'..i)then action,index='up',i end;imgui.SameLine()
+   if imgui.SmallButton('Вниз##buydown'..i)then action,index='down',i end;imgui.SameLine()
+   if imgui.SmallButton('Убрать##buyrm'..i)then action,index='rm',i end
+   imgui.Separator()
+  end
+  if action then
+   if action=='rm'then local old=table.remove(B.rows,index);if not save()then table.insert(B.rows,index,old)end
+   else local dir=action=='up'and-1 or 1;if T.buyMove(B.rows,index,dir)and not save()then T.buyMove(B.rows,index+dir,-dir)end end
+   selectRow(nil,nil)
+  end
+  if #B.rows==0 then imgui.TextDisabled('Список пуст.')end
+  local preset=input('buypreset','Имя пресета (латиница, цифры, _)',300);local p=presetPath(preset)
+  if imgui.Button('Сохранить пресет##buysave')then
+   local v=T.buyValidate({version=1,rows=B.rows},true)
+   if not p then B.status='Имя пресета: 1–32 буквы латиницей, цифры, _ или -.'
+   elseif v and writeJsonFile(p,{version=1,rows=v},1048576)then B.status='Пресет сохранён: brooks_buy_preset_'..preset..'.json'
+   else B.status='Не получилось сохранить пресет.'end
+  end
+  imgui.SameLine();if imgui.Button('Загрузить пресет##buyload')then
+   local v=p and T.buyValidate(readJsonFile(p,1048576),true);local totals=v and T.buyTotals(v,B.budget)
+   if not v or not totals then B.status='Пресет не найден или повреждён.'
+   elseif B.budget~=nil and not totals.allowed then B.status='Пресет превышает введённый бюджет.'
+   else local old=B.rows;B.rows=v;if save()then B.status='Пресет загружен.';selectRow(nil,nil)else B.rows=old end end
+  end
+  imgui.TextDisabled('Пресет — обычный JSON без имени игрока и бюджета.')
+  if B.status~=''then imgui.TextWrapped(B.status)end
+ end
+ end
  -- Local snapshot of the inventory that the player opened themselves. No game actions.
  local invPart,invSnapshot,invAccount,invCatalog,invCache
  local invNotice='Открой свой инвентарь вручную, затем /invprice.'
@@ -9774,7 +9951,7 @@ do
        local complete=expected~=nil and p.count==expected
        if complete then for i=0,expected-1 do if not p.slots[i]then complete=false;break end end end
        if p.count>0 or expected==0 then
-        invSnapshot={at=now,rows=T.inventoryRows(p.slots),slots=p.count,complete=complete,server=srv}
+        invSnapshot={at=now,rows=T.inventoryRows(p.slots),slots=p.count,complete=complete,server=srv,account=account,personalSlots=p.slots}
         invCache=nil;T.scanFinish(complete and 'complete'or'partial',now,complete and 'ГОТОВО: полный снимок получен. Введи /invprice.'or'ЧАСТИЧНО: только видимые слоты. Введи /invprice.',p.count,expected)
         got=true
        else T.scanFinish('error',now,'Снимок без слотов; данные не подтверждены.',p.count,expected) end
@@ -9786,6 +9963,21 @@ do
    end
   end
   return got
+ end
+ function T.ownInventory(nick,wantedServer,now)
+  local account,srv=invResetAccount()
+  local owner=payday.current and payday.current.owner
+  if not account or srv~=wantedServer or type(owner)~='string' or owner:match('|([^|]+)$')~=nick then return end
+  local s=invSnapshot
+  if not s or s.account~=account or s.server~=srv or now<s.at or now-s.at>120 then return end
+  local rows={}
+  for slot,r in pairs(s.personalSlots or {})do
+   if type(r)=='table' and type(r.id)=='number' and r.id>0 then
+    rows[#rows+1]={slot=tostring(slot),id=r.id,name=r.name,qty=r.qty,enchant=r.enchant,quality=r.quality,qualityKnown=r.qualityKnown,plain=r.plain,locked=r.locked,condition=nil}
+   end
+  end
+  table.sort(rows,function(a,b)return tonumber(a.slot)<tonumber(b.slot)end)
+  return {at=s.at,server=srv,nick=nick,rows=rows,slots=s.slots,complete=s.complete}
  end
  function T.observeInventory(raw)
   local args=uiSkins.marketParser.inventoryPayload(raw)
@@ -10530,6 +10722,18 @@ do
   out.invSaved=true
   return out
  end
+ function N.fromOwn(res,nick,srv,now,live,skin)
+  if not res then
+   res={nick=nick,server=srv,serverName=servers[srv+1],profile={},set={},cars={},houses={},props={},dates={},inventory={},tasks={},knownQty=0,sourceLimited=true,inventoryMatching=false,readAt=now,invSource='Нет собственного снимка. Открой обычный инвентарь вручную.',slotCount=0}
+  end
+  if skin and num(skin,0,1000000) and not res.profile.skin then res.profile.skin=skin end
+  if type(live)=='table' and live.nick==nick and live.server==srv and type(live.at)=='number' and now>=live.at and now-live.at<=120 and type(live.rows)=='table' then
+   res.inventory=live.rows;res.invAt=live.at;res.invSource=live.complete and 'Собственный снимок BROOKS: все подтверждённые слоты' or 'Собственный снимок BROOKS: видимые слоты'
+   res.inventoryMatching=live.complete==true or #live.rows>0;res.invSaved=false;res.knownQty=0;res.slotCount=live.slots or #live.rows;res.ownSnapshot=live.at
+   for _,v in ipairs(live.rows)do if v.qty then res.knownQty=res.knownQty+1 end end
+  end
+  return res
+ end
  function N.request()
   local nick,srv=owner()
   if not nick then
@@ -10546,7 +10750,7 @@ do
   local key=nick and (nick..':'..srv) or nil
   if N.taskOwner~=key then N.taskOwner=key;N.taskSince=key and os.time() or nil end
   if N.data and (N.data.nick~=nick or N.data.server~=srv)then N.data=nil;N.stage='idle';N.note='Персонаж изменился. Нажми сканировать.' end
-  if N.stage~='reading'then return end
+  if N.stage~='reading'then if N.data and N.data.sourceLimited and nick then local ok,s=pcall(uiSkins.trader.ownInventory,nick,srv,os.time());if ok and s and s.at~=N.data.ownSnapshot then N.request()end end;return end
   local p=N.pending
   if not p or p.nick~=nick or p.srv~=srv then N.pending=nil;N.stage='error';N.note='Персонаж изменился.';return end
   local t=clockSeconds();if N.nextStep and t<N.nextStep then return end;N.nextStep=t+.115
@@ -10556,7 +10760,7 @@ do
   elseif N.step==2 then N.note='3/6 · Количество и заточки';local path=base..'qwe_trade/inv_mirror.json';p.mirror=N.read(path);p.mirrorAt=mtime(path);p.cache=N.read(base..'qwe_trade/inv_cache.json');p.ownerAfter=N.read(base..'qwe_trade/inv_owner.json')
   elseif N.step==3 then N.note='4/6 · Личный резерв и изображения';local path=base..'qwe_trade/inv_acc_'..nick..'.json';p.personal=N.read(path);p.personalAt=mtime(path);p.catalog=N.read(base..'Cripto_Shewa/scan-icons-v1/catalog.json')
    local taskPath=base..'QWE Stats/cef_event.bank.giveaway.updateDailyTasks.json';p.tasksAt=mtime(taskPath);p.tasks=N.read(taskPath);p.tasksBound=p.tasksAt and N.taskSince and p.tasksAt>N.taskSince and mtime(taskPath)==p.tasksAt and N.taskOwner==key or false
-  elseif N.step==4 then N.note='5/6 · Сверка бонусов и имущества';local ok,res,why=pcall(N.build,p.stats,p.inv,p.mirror,nick,srv,os.time(),p);if not ok or not res then N.pending=nil;N.stage='error';N.note=ok and why or'Не удалось прочитать сохранения.';return end;p.result=res
+  elseif N.step==4 then N.note='5/6 · Сверка бонусов и имущества';local now=os.time();local ok,res=pcall(N.build,p.stats,p.inv,p.mirror,nick,srv,now,p);if not ok then res=nil end;local ownOk,live=pcall(uiSkins.trader.ownInventory,nick,srv,now);local skinOk,skin=pcall(function()return getCharModel(PLAYER_PED)end);p.result=N.fromOwn(res,nick,srv,now,ownOk and live or nil,skinOk and skin or nil)
   else
    N.note='6/6 · Цены и готовые карточки';local res=p.result;local current=os.time()
    local curr=res.server==0 and 'vc'or'sa';pcall(uiSkins.marketParser.refreshInventoryExternal,res.server,current)
@@ -10566,9 +10770,9 @@ do
     values[#values+1]={v=v,q=q};if q and type(q.low)=='number' and type(q.mid)=='number' and type(q.high)=='number'then known=known+1;low=low+q.low;mid=mid+q.mid;high=high+q.high end
    end
    res.valuation={at=current,rows=values,known=known,low=low,mid=mid,high=high}
-   N.data=res;N.lastScan=current;N.animStart=t;N.pageIndex={};N.pending=nil;N.stage=res.inventoryMatching and 'ready'or'partial'
+   N.data=res;N.lastScan=current;N.animStart=t;N.pageIndex={};N.pending=nil;N.stage=res.inventoryMatching and not res.sourceLimited and 'ready'or'partial'
    if boot and boot.record then boot:record('scan-complete',N.stage..'; inventory='..#res.inventory..'; set='..#res.set..'; cars='..#res.cars..'; houses='..#res.houses)end
-   N.note='Готово: '..#res.inventory..' предметов · '..#res.set..' элементов сета · '..#res.cars..' авто · '..#res.houses..' домов'
+   N.note=res.sourceLimited and (res.invAt and ('Собственный инвентарь: '..#res.inventory..' предметов; сет и имущество: нет данных.')or'Персонаж и сервер определены. Открой обычный инвентарь, чтобы BROOKS получил свои данные.')or('Готово: '..#res.inventory..' предметов · '..#res.set..' элементов сета · '..#res.cars..' авто · '..#res.houses..' домов')
   end
   N.step=N.step+1
  end
@@ -10762,6 +10966,7 @@ do
   N.scanHeader()
   local a=N.data
   if not a then imgui.TextWrapped('Нажми сканировать. Уже сохранённые профиль, вещи, сет, авто и дома загрузятся одной кнопкой.');return end
+  if a.sourceLimited then imgui.TextWrapped('Самостоятельный режим BROOKS. Сет, транспорт и дома пока не получены из игры. Открой свой обычный инвентарь и повтори сканирование; неизвестные данные не означают ноль.')end
   local curr=a.server==0 and 'vc'or'sa'
   local function headline(s,value)uiSkins.reliefText(s..'  '..tostring(value or'—'),C(.40,.96,.66,1),uiSkins.winterNavFont or headingFont,nil,2);imgui.Spacing()end
   if id==39 then
@@ -10845,9 +11050,9 @@ do
  uiSkins.penthouse=P
  local V,C=imgui.ImVec2,imgui.ImVec4
  local function rgba(r,g,b,a)return imgui.GetColorU32Vec4(C(r,g,b,a or 1))end
- local nav={{'Инвентарь',37,'bag'},{'Мой сет',34,'set'},{'Имущество',36,'house'},{'Транспорт',35,'car'},{'Цены',8,'price'},{'Статистика',38,'stats'},{'Профиль',39,'person'},{'Настройки',10,'gear'},{'Карта подарков',42,'bag'},{'Калькулятор',41,'calc'},{'Все функции',40,'all'}}
- local actions={{'Профиль',39},{'Мой сет',34},{'Транспорт',35},{'Имущество',36},{'Инвентарь',37},{'Статистика',38},{'Пейдей',13},{'Telegram',24},{'Средние цены',8},{'История цен',12},{'Умный рынок',21},{'Сканер лавок',20},{'Оценка обмена',29},{'Склад',26},{'Лавка',27},{'Логи',28},{'История продаж',31},{'АвтоБазар',18},{'Донат-скидки',25},{'Аксессуары',23},{'Очереди серверов',11},{'Прямой скан инвентаря',33},{'База знаний',32},{'Карта подарков',42},{'Калькулятор',41}}
- local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[9]='Мой сет'}
+ local nav={{'Инвентарь',37,'bag'},{'Мой сет',34,'set'},{'Имущество',36,'house'},{'Транспорт',35,'car'},{'Цены',8,'price'},{'Скупка',43,'price'},{'Статистика',38,'stats'},{'Профиль',39,'person'},{'Настройки',10,'gear'},{'Карта подарков',42,'bag'},{'Калькулятор',41,'calc'},{'Все функции',40,'all'}}
+ local actions={{'Профиль',39},{'Мой сет',34},{'Транспорт',35},{'Имущество',36},{'Инвентарь',37},{'Статистика',38},{'Пейдей',13},{'Telegram',24},{'Средние цены',8},{'История цен',12},{'Умный рынок',21},{'Сканер лавок',20},{'Оценка обмена',29},{'Склад',26},{'Скупка',43},{'Лавка',27},{'Логи',28},{'История продаж',31},{'АвтоБазар',18},{'Донат-скидки',25},{'Аксессуары',23},{'Очереди серверов',11},{'Прямой скан инвентаря',33},{'База знаний',32},{'Карта подарков',42},{'Калькулятор',41}}
+ local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[9]='Мой сет'}
  function P.layout(w,h,active)
   local gap=12
   local top=64
@@ -10964,6 +11169,7 @@ do
   local N=uiSkins.vice
   if tab>=34 and tab<=39 then
    N.page(tab)
+   elseif tab==43 then uiSkins.trader.buyDraw()
    elseif tab==42 then uiSkins.trader.presentDraw()
    elseif tab==41 then P.calculator(true)
   elseif tab==40 then

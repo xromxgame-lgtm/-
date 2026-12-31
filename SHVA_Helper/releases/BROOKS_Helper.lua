@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.40-brooks-suite')
+script_version('2.10.41-brooks-modules')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.40-brooks-suite',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.41-brooks-modules',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -7757,7 +7757,7 @@ do
  local function payload(raw)
   if type(raw)~='string'or #raw>65500 then return end
   local event,tail=raw:match([[^%s*window%.executeEvent%(%s*['"]([%w%.]+)['"]%s*,%s*(.+)]])
-  if event~='event.inventory.setLavkaVisible'and event~='event.inventory.playerInventory'then return end
+  if event~='event.inventory.setLavkaVisible'and event~='event.inventory.playerInventory'and event~='event.arizonaRent.initializePropertyList'and event~='event.arizonaRent.initializeRentLimits'then return end
   local q=tail:sub(1,1);local j
   local body
   if q==string.char(96)or q=="'"or q=='"'then
@@ -7917,6 +7917,11 @@ do
    local value,at=uiSkins.pickupPrices.smartQuote(srv,name(id),currency,now)
    if value and value>0 and value<=1e12 then return {low=math.max(1,math.floor(value*.9+.5)),mid=value,high=math.floor(value*1.1+.5),at=at,source='Пикап ЦР · ±10% ориентир',indicative=true}end
   end
+ end
+ function M.rentPayload(raw)
+  if type(raw)~='string' or #raw>65500 or not raw:find('event.arizonaRent.',1,true)then return end
+  local name,args=payload(jsonTextUtf8(raw))
+  if name=='event.arizonaRent.initializePropertyList' or name=='event.arizonaRent.initializeRentLimits'then return name,args end
  end
  function M.inventoryPayload(raw)
   if type(raw)~='string'or #raw>65500 or not raw:find('playerInventory',1,true)then return end
@@ -9002,11 +9007,126 @@ local function installPaydayHooks()
    local length=raknetBitStreamReadInt16(bs);local encoded=raknetBitStreamReadInt8(bs)
    if length<=0 or length>32767 or length+8>bytes then return end
    local code=encoded~=0 and raknetBitStreamDecodeString(bs,length+encoded)or raknetBitStreamReadString(bs,length)
-   if code then pcall(uiSkins.trader.observeInventory,code);pcall(uiSkins.myStuff.observeCef,code);pcall(uiSkins.autoMarket.cef,code);pcall(uiSkins.marketParser.observe,code);payday:cef(code)end
+   if code then pcall(uiSkins.trader.observeInventory,code);pcall(uiSkins.myStuff.observeCef,code);pcall(uiSkins.autoMarket.cef,code);pcall(uiSkins.marketParser.observe,code);if uiSkins.suiteModules then pcall(uiSkins.suiteModules.observe,code)end;payday:cef(code)end
   end)
   raknetBitStreamSetReadOffset(bs,offset)
   if not ok then log('Payday CEF: '..tostring(err))end
  end)
+end
+-- BROOKS independent module state: local read-only rental observations and balance history.
+do
+ local R={};uiSkins.suiteModules=R
+ local function int(v,lo,hi)
+  if type(v)~='number' or v~=math.floor(v)or v<lo or v>hi then return nil end;return v
+ end
+ local function money(v)
+  if type(v)~='number' or v~=v or v<0 or v>1e15 then return nil end;return v
+ end
+ local function flag(v)if v==0 or v==false then return false elseif v==1 or v==true then return true end end
+ function R.properties(args)
+  if type(args)~='table' or #args~=1 or type(args[1])~='table' then return nil end
+  local arr=args[1];local out,seen={},{}
+  if #arr>200 then return end
+  local count=0;for k in pairs(arr)do if not int(k,1,#arr)then return end;count=count+1 end
+  if count~=#arr then return end
+  for _,e in ipairs(arr)do
+   if type(e)~='table' then return end
+   local id=int(e.houseID,1,10000000);local cur=int(e.currentRoom,0,10000);local max=int(e.maxRoom,0,10000);local pub=flag(e.isPublish);local apt=flag(e.isApartment)
+   if not id or not cur or not max or cur>max or pub==nil or apt==nil or seen[id]then return end
+   seen[id]=true;out[#out+1]={id=id,title=(type(e.title)=='string' and e.title:match('^Дом №%d+$')and e.title or ('Объект №'..id)),current=cur,max=max,published=pub,apartment=apt}
+  end
+  table.sort(out,function(a,b)return a.id<b.id end);return out
+ end
+ function R.limits(args)
+  if type(args)~='table'or #args~=1 or type(args[1])~='table'then return end
+  local t=args[1];local v={}
+  for _,k in ipairs({'roomCostMin','roomCostMax','roomValueMin','roomValueMax','fullCostMin','fullCostMax','fullValueMin','fullValueMax'})do v[k]=int(t[k],0,1000000000);if v[k]==nil then return end end
+  if v.roomCostMin>v.roomCostMax or v.roomValueMin>v.roomValueMax or v.fullCostMin>v.fullCostMax or v.fullValueMin>v.fullValueMax then return end
+  return v
+ end
+ local function who()
+  local ok,id,srv=pcall(function()
+   local found,player=sampGetPlayerIdByCharHandle(PLAYER_PED);if not found then return end
+   local nick=sampGetPlayerNickname(player);local address,port=sampGetCurrentServerAddress()
+   if type(nick)~='string'or not nick:match('^[%w_%-]+$')or #nick>32 or type(address)~='string'or address==''or type(port)~='number'then return end
+   local owner=address..':'..port..'|'..nick
+   if not payday.current or payday.current.owner~=owner then return end
+   return owner,uiSkins.toolsHub.serverId()
+  end)
+  if ok and type(id)=='string'and int(srv,0,36)then return id,srv end
+ end
+ local key,state,path
+ local function bind()
+  local owner,srv=who()
+  if not owner then key,state,path=nil,nil,nil;return end
+  local ident=sha256(owner..':'..srv):sub(1,24)
+  if key~=ident then
+   key=ident;path=root..'/suite_observations_'..key..'.json'
+   local saved=readJsonFile(path,262144)
+   state={schema=1,key=key,coins={}}
+   if type(saved)=='table'and saved.schema==1 and saved.key==key then
+    local now=os.time()
+    if type(saved.coins)=='table'then
+     for i=math.max(1,#saved.coins-179),#saved.coins do local v=saved.coins[i];if type(v)=='table'then R.addBalance(state.coins,v.at,v.btc,v.asc,now)end end
+    end
+    if type(saved.rent)=='table'and int(saved.rent.at,1577836800,now)and type(saved.rent.rows)=='table'and #saved.rent.rows<=200 then
+     local raw={}
+     for _,v in ipairs(saved.rent.rows)do if type(v)=='table'then raw[#raw+1]={houseID=v.id,title=v.title,currentRoom=v.current,maxRoom=v.max,isPublish=v.published,isApartment=v.apartment}end end
+     if #raw==#saved.rent.rows then local p=R.properties({raw});if p then state.rent={at=saved.rent.at,rows=p}end end
+    end
+    if type(saved.limits)=='table'and int(saved.limits.at,1577836800,now)then
+     local v=R.limits({saved.limits.values});if v then state.limits={at=saved.limits.at,values=v}end
+    end
+   end
+  end
+  return state,owner,srv
+ end
+ local function save()return path and writeJsonFile(path,state,262144)end
+ function R.observe(raw)
+  local event,args=uiSkins.marketParser.rentPayload(raw)
+  if not event then return false end
+  local st=bind();if not st then return false end
+  local at=os.time()
+  if event=='event.arizonaRent.initializePropertyList'then
+   local v=R.properties(args);if not v then return false end
+   st.rent={at=at,rows=v};save();return true
+  elseif event=='event.arizonaRent.initializeRentLimits'then
+   local v=R.limits(args);if not v then return false end
+   st.limits={at=at,values=v};save();return true
+  end
+  return false
+ end
+ function R.addBalance(rows,at,btc,asc,now)
+  if type(rows)~='table'or not int(at,1577836800,now)or (money(btc)==nil and money(asc)==nil)then return false end
+  local last=rows[#rows]
+  if type(last)=='table' and (type(last.at)~='number' or at<=last.at)then return false end
+  rows[#rows+1]={at=at,btc=money(btc),asc=money(asc)}
+  while #rows>180 do table.remove(rows,1)end
+  return true
+ end
+ function R.balanceSummary(rows,now)
+  local first,last=nil,nil
+  for _,v in ipairs(type(rows)=='table'and rows or {})do
+   if type(v)=='table'and int(v.at,1577836800,now)and (money(v.btc)~=nil or money(v.asc)~=nil) and v.at>=now-86400 then
+    if not first or v.at<first.at then first=v end
+    if not last or v.at>last.at then last=v end
+   end
+  end
+  if not last then return {n=0}end
+  local different=last.at>first.at
+  return {first=first,last=last,btc=different and money(last.btc) and money(first.btc) and last.btc-first.btc or nil,asc=different and money(last.asc) and money(first.asc) and last.asc-first.asc or nil}
+ end
+ function R.record(a)
+  local st,owner,srv=bind()
+  if not st or type(a)~='table'or a.server~=srv or type(a.nick)~='string'or owner:match('|([^|]+)$')~=a.nick or type(a.profile)~='table' then return false end
+  if R.addBalance(st.coins,a.profile.coinsAt,a.profile.btc,a.profile.asc,os.time())then save();return true end
+  return false
+ end
+ function R.current(a)
+  local st,owner,srv=bind()
+  if not st or type(a)~='table'or a.server~=srv or owner:match('|([^|]+)$')~=a.nick then return nil end
+  return st
+ end
 end
 -- End payday journal UI.
 
@@ -10862,7 +10982,7 @@ do
     values[#values+1]={v=v,q=q};if q and type(q.low)=='number' and type(q.mid)=='number' and type(q.high)=='number'then known=known+1;low=low+q.low;mid=mid+q.mid;high=high+q.high end
    end
    res.valuation={at=current,rows=values,known=known,low=low,mid=mid,high=high}
-   N.data=res;N.lastScan=current;N.animStart=t;N.pageIndex={};N.pending=nil;N.stage=res.inventoryMatching and not res.sourceLimited and 'ready'or'partial'
+   N.data=res;if uiSkins.suiteModules then pcall(uiSkins.suiteModules.record,res)end;N.lastScan=current;N.animStart=t;N.pageIndex={};N.pending=nil;N.stage=res.inventoryMatching and not res.sourceLimited and 'ready'or'partial'
    if boot and boot.record then boot:record('scan-complete',N.stage..'; inventory='..#res.inventory..'; set='..#res.set..'; cars='..#res.cars..'; houses='..#res.houses)end
    N.note=res.sourceLimited and (res.invAt and ('Собственный инвентарь: '..#res.inventory..' предметов; сет и имущество: нет данных.')or'Персонаж и сервер определены. Открой обычный инвентарь, чтобы BROOKS получил свои данные.')or('Готово: '..#res.inventory..' предметов · '..#res.set..' элементов сета · '..#res.cars..' авто · '..#res.houses..' домов')
   end
@@ -11137,7 +11257,8 @@ do
   if type(a.hotel)=='boolean' then p.hotel=a.hotel end;p.passAt=num(pass.at,1577836800,4102444800)
   p.mafia=num(a.mafia,0,1000000);p.divPerm=num(a.divPerm,0,1000000);p.divTemp=num(a.divTemp,0,1000000)
   p.nftKnown=type(a.items)=='table';p.nft=0
-  for _,k in ipairs({'nft1','nft2','nft3'})do local v=asTable(asTable(a.items)[k]);if v.has==true then p.nft=p.nft+1 elseif v.has~=false then p.nftKnown=false end end
+  p.nftTypes={}
+  for i,k in ipairs({'nft1','nft2','nft3'})do local v=asTable(asTable(a.items)[k]);if v.has==true then p.nft=p.nft+1 elseif v.has~=false then p.nftKnown=false end;p.nftTypes[i]={id=k,has=type(v.has)=='boolean'and v.has or nil};if v.has==false then p.nftTypes[i].has=false end end
   if not p.nftKnown then p.nft=nil end
   local set=result.set;local equipped=asTable(a.set)
   set.name=txt(equipped.preset,140);set.count=num(a.setTotal,1,10);set.current=num(a.setPage,1,10)
@@ -11497,7 +11618,16 @@ do
   local profile=a.profile or{};local d=a.dashboard and a.dashboard.profile or{}
   if id==45 then
    tile('mining-bal','Криптовалюта персонажа',{{'BTC',profile.btc},{'ASC',profile.asc},{'Сохранено',profile.coinsAt and os.date('%d.%m %H:%M',profile.coinsAt)}},'chart')
-   imgui.TextWrapped('Баланс не является доходом фермы. Показатели оборудования, охлаждения и добычи пока не получены из подтверждённого снимка.')
+   local M=uiSkins.suiteModules;local st=M and M.current(a)
+   if st then
+    local q=M.balanceSummary(st.coins,os.time())
+    tile('coin-deltas','Изменение баланса за последние 24 часа',{{'BTC',q.btc},{'ASC',q.asc},{'Начало наблюдения',q.first and os.date('%d.%m %H:%M',q.first.at)},{'Последний замер',q.last and os.date('%d.%m %H:%M',q.last.at)}},'chart')
+    imgui.TextDisabled('Это изменение баланса, включая покупки, переводы и траты. Не доход майнинга.')
+    if imgui.CollapsingHeader('История замеров валют##suiteCoinSamples')then
+     for i=#st.coins,math.max(1,#st.coins-29),-1 do local v=st.coins[i];if type(v)=='table'and type(v.at)=='number' then tile('coin'..i,os.date('%d.%m %H:%M',v.at),{{'BTC',v.btc},{'ASC',v.asc}},'chart')end end
+    end
+   end
+   imgui.TextWrapped('Оборудование, охлаждение и фактическая добыча пока не получены из подтверждённого снимка.')
    if imgui.Button('Имущество##suiteMiningProperty',V(-1,34))then tab=36 end
   elseif id==47 then
    imgui.TextWrapped('Имущество и подтверждённые сведения о бизнесах.')
@@ -11510,9 +11640,28 @@ do
    if imgui.Button('Открыть имущество##suiteBiz',V(-1,34))then tab=36 end
   elseif id==48 then
    tile('nft-count','НФТ-контейнеры',{{'Подтверждённое количество видов',d.nft}},'bag')
+
+   -- The source identifies three slots; do not infer tier names without a verified mapping.
+   for i,v in ipairs(d.nftTypes or{})do
+    local present='Не подтверждено';if v.has==true then present='Есть'elseif v.has==false then present='Нет' end
+    tile('nft-type'..i,'Тип контейнера '..i,{{'Наличие',present}},'bag')
+   end
    imgui.TextWrapped('Состав, доход и таймеры отдельных контейнеров пока не подтверждены.')
   elseif id==49 then
-   imgui.TextWrapped('Имущество из личного сохранения. Данные аренды появляются только при подтверждённом источнике; наличие дома не означает, что он сдаётся.')
+   local M=uiSkins.suiteModules;local st=M and M.current(a)
+   if st and type(st.rent)=='table'and type(st.rent.rows)=='table' then
+    imgui.TextWrapped('Снимок из игрового окна аренды. '..os.date('%d.%m %H:%M',st.rent.at))
+    local used,max,published=0,0,0
+    for _,v in ipairs(st.rent.rows)do used=used+v.current;max=max+v.max;if v.published then published=published+1 end end
+    tile('rent-summary','Сводка по аренде',{{'Объекты',#st.rent.rows},{'Комнаты (текущее / максимум)',used..' / '..max},{'Опубликовано',published}},'house')
+    for i,v in ipairs(st.rent.rows)do tile('rent-item'..i,v.title,{{'ID',v.id},{'Текущее число комнат',v.current},{'Лимит комнат',v.max},{'Публикация',v.published and 'Да'or'Нет'},{'Апартаменты',v.apartment and 'Да'or'Нет'}},'house')end
+   else
+    imgui.TextWrapped('Открой обычное игровое окно аренды. BROOKS автоматически сохранит полученный список. Наличие дома само по себе не означает сдачу в аренду.')
+   end
+   if st and type(st.limits)=='table'and type(st.limits.values)=='table'then
+    local v=st.limits.values
+    tile('rent-limits','Лимиты из игры',{{'Цена комнаты',tostring(v.roomCostMin)..' – '..tostring(v.roomCostMax)},{'Цена целиком',tostring(v.fullCostMin)..' – '..tostring(v.fullCostMax)},{'Срок комнаты (единицы игры)',tostring(v.roomValueMin)..' – '..tostring(v.roomValueMax)},{'Срок целиком (единицы игры)',tostring(v.fullValueMin)..' – '..tostring(v.fullValueMax)}},'chart')
+   end
    if imgui.Button('Дома и имущество##suiteRent',V(-1,34))then tab=36 end
   end
  end

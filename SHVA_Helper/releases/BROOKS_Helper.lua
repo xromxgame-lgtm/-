@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.36-brooks-buy-planner')
+script_version('2.10.39-brooks-dashboard')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.36-brooks-buy-planner',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.39-brooks-dashboard',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -7247,7 +7247,7 @@ do
   for _,e in ipairs(rows or{}) do
    if type(e)=='table' and validTS(e.ts) and e.ts>=a and e.ts<b then
     if e.kind=='item'then x.items=x.items+1
-    elseif x.by[e.kind] and payday:isPaydayCredit(e)then
+    elseif x.by[e.kind] and payday and payday:isPaydayCredit(e)then
      local c,raw=parsedCurrency(e)
      if c and number(e.amount,1e12) and not raw:find('%-%s*%$') and not raw:find('%$%s*%-') then
       local target=x.by[e.kind]
@@ -7302,7 +7302,7 @@ do
  local function bestHours(rows,a,b)
   local bins={['$']={},['VC$']={}}
   for _,e in ipairs(rows or{})do
-   if type(e)=='table' and validTS(e.ts) and e.ts>=a and e.ts<b and payday:isPaydayCredit(e)then
+   if type(e)=='table' and validTS(e.ts) and e.ts>=a and e.ts<b and payday and payday:isPaydayCredit(e)then
     local c,raw=parsedCurrency(e)
     if c and number(e.amount,1e12) and not raw:find('%-%s*%$') and not raw:find('%$%s*%-') then
      local h=os.date('%Y-%m-%d %H:00',e.ts)
@@ -8960,6 +8960,7 @@ local function installPaydayHooks()
  end
  local previousDialog=events.onShowDialog
  events.onShowDialog=function(id,style,title,button1,button2,text)
+  if uiSkins.ownProfile then pcall(uiSkins.ownProfile.observe,style,title,text)end
   pcall(uiSkins.pickupPrices.observe,id,style,title,button1,text)
   pcall(uiSkins.myStuff.trunkDialogArrived,style,title,text)
   pcall(uiSkins.myStuff.observe,style,title,text)
@@ -9445,6 +9446,73 @@ local function navColors(index,selected,time)
  end
  return bg,text,hover,active
 end
+-- BROOKS read-only profile observer. Only whitelisted fields are retained in memory.
+do
+ local O={};uiSkins.ownProfile=O
+ local snap=nil
+ local function clean(s)
+  if type(s)~='string'then return ''end
+  return s:gsub('{%x%x%x%x%x%x}',''):gsub('^%s+',''):gsub('%s+$','')
+ end
+ local function number(s,limit)
+  if type(s)~='string'then return end
+  s=s:gsub('[%. ,]','');if not s:match('^%d+$')then return end
+  local n=tonumber(s);if n and n<=limit and n>=0 and n==math.floor(n)then return n end
+ end
+ local function label(s)
+  if type(s)~='string'then return end
+  s=clean(s);if #s==0 or #s>180 or s:find('[%c]')then return end
+  return s
+ end
+ function O.parse(raw,expected)
+  if type(raw)~='string'or #raw>64000 or type(expected)~='string'or not expected:match('^[%w_%-]+$')then return end
+  raw=clean(raw)
+  -- Exact signature prevents parsing unrelated dialogs or another player's statistics.
+  if not raw:find('Авторизация на сервере',1,true)or not raw:find('Текущее состояние счета',1,true)then return end
+  local fields,seen={},{}
+  for line in raw:gmatch('[^\r\n]+')do
+   local k,v=line:match('^%s*([^:]+):%s*(.-)%s*$')
+   if k and v then
+    k=clean(k);if seen[k]then fields[k]=nil else fields[k]=clean(v);seen[k]=true end
+   end
+  end
+  local n=fields['Имя'] and fields['Имя']:match('^([%w_%-]+)%s*%[')
+  if n~=expected then return end
+  local lvl=fields['Уровень'] and fields['Уровень']:match('^%[(%d+)%]')
+  lvl=number(lvl,100000);if not lvl then return end
+  local out={nick=n,level=lvl,job=label(fields['Работа']),organization=label(fields['Организация']),rank=label(fields['Должность']),family=label(fields['Семья'])}
+  local sa=fields['Наличные деньги (SA$)'];local vc=fields['Наличные деньги (VC$)']
+  out.cashSA=number(sa and sa:match('^:CASH:%s*(.+)$'),1e15)
+  out.cashVC=number(vc and vc:match('^:CASHV:%s*(.+)$'),1e15)
+  return out
+ end
+ local function identity()
+  local own=payday.current and payday.current.owner;local srv=uiSkins.toolsHub.serverId()
+  if type(own)~='string'or srv==nil then return end
+  local n=own:match('|([^|]+)$')
+  if type(n)~='string'or not n:match('^[%w_%-]+$')then return end
+  local ok,found,id=pcall(sampGetPlayerIdByCharHandle,PLAYER_PED)
+  if not ok or not found then return end
+  local yes,actual=pcall(sampGetPlayerNickname,id)
+  if not yes or n~=actual then return end
+  return own,srv,n
+ end
+ function O.observe(style,_,text)
+  if style~=0 and style~=2 and style~=4 and style~=5 then return false end
+  local own,srv,n=identity();if not own then snap=nil;return false end
+  if snap and (snap.owner~=own or snap.server~=srv)then snap=nil end
+  local raw=type(text)=='string'and jsonTextUtf8(text)
+  local data=O.parse(raw,n);if not data then return false end
+  data.owner=own;data.server=srv;data.at=os.time();snap=data
+  return true
+ end
+ function O.current(srv,now)
+  local own,s,n=identity()
+  if not own or s~=srv or not snap or snap.owner~=own or snap.nick~=n or snap.server~=srv or now<snap.at or now-snap.at>120 then return end
+  return {nick=n,server=srv,at=snap.at,level=snap.level,job=snap.job,organization=snap.organization,rank=snap.rank,family=snap.family,cashSA=snap.cashSA,cashVC=snap.cashVC}
+ end
+end
+
 uiSkins.autoSourceNotes={
  [0]='Источники: игровые окна и сообщения Arizona, локальные записи и указанные в разделах сайты.',
  [3]='Источник: модуль боевого пропуска. Без его файлов автоматические данные недоступны.',
@@ -9722,6 +9790,12 @@ do
   imgui.TextColored(green,'СКУПКА • БЮДЖЕТ И СПИСОК')
   imgui.TextWrapped('Готовь список по игровому каталогу. Количество и цену вводишь один раз. Игровые заявки выставляешь вручную; прогресс отмечаешь после покупки.')
   local budgetText=input('buybudget','Деньги на скупку (сейчас)',260)
+  local po=uiSkins.ownProfile and uiSkins.ownProfile.current(srv,os.time())
+  local observed=nil;if po then if srv==0 then observed=po.cashVC else observed=po.cashSA end end
+  if observed~=nil then
+   imgui.TextDisabled('Наличные из открытого игрового профиля: '..money(observed,c)..' · '..os.date('%H:%M:%S',po.at))
+   if imgui.SmallButton('Использовать эту сумму##buy_use_cash')then local old=B.budget;B.budget=observed;if save()then put('buybudget',observed);B.status='Бюджет взят из наблюдаемого профиля.'else B.budget=old end end
+  else imgui.TextDisabled('Открой свою статистику (/stats) вручную, чтобы взять наличные из игры, или введи сумму.')end
   if imgui.Button('Сохранить бюджет##buy_budget')then local v=amount(budgetText,0,1e15);if v then local old=B.budget;B.budget=v;if not save()then B.budget=old else B.status='Бюджет сохранён.'end else B.status='Введи целое количество игровой валюты.'end end
   local sum=T.buyTotals(B.rows,B.budget)
   if sum then imgui.TextWrapped('План: '..money(sum.total,c)..'   ·   Осталось купить на '..money(sum.remaining,c));textColor(sum.balance~=nil and('Остаток бюджета: '..signed(sum.balance,c))or'Бюджет не задан.',sum.balance);imgui.TextWrapped('Предметы: '..sum.filled..' / '..sum.units..' (отмечено вручную)') end
@@ -10719,14 +10793,20 @@ do
   out.inventory=entries;out.inventoryMatching=#entries>0;out.invSource=source;out.slotCount=count(cells);out.knownQty=0
   for _,v in ipairs(entries)do if v.qty then out.knownQty=out.knownQty+1 end end
   if active then out.invAt=extra.mirrorAt or out.invAt elseif source=='Личное сохранение персонажа' then out.invAt=extra.personalAt or out.invAt end
+  out.dashboard=N.dashboardData(stats,a,nick,now)
   out.invSaved=true
   return out
  end
- function N.fromOwn(res,nick,srv,now,live,skin)
+ function N.fromOwn(res,nick,srv,now,live,skin,ownProfile)
   if not res then
    res={nick=nick,server=srv,serverName=servers[srv+1],profile={},set={},cars={},houses={},props={},dates={},inventory={},tasks={},knownQty=0,sourceLimited=true,inventoryMatching=false,readAt=now,invSource='Нет собственного снимка. Открой обычный инвентарь вручную.',slotCount=0}
   end
   if skin and num(skin,0,1000000) and not res.profile.skin then res.profile.skin=skin end
+  if type(ownProfile)=='table'and ownProfile.nick==nick and ownProfile.server==srv and type(ownProfile.at)=='number'and now>=ownProfile.at and now-ownProfile.at<=120 then
+   res.profile.level=num(ownProfile.level,0,100000)or res.profile.level
+   for _,k in ipairs({'job','organization','rank','family'})do local v=txt(ownProfile[k],180);if v then res.profile[k]=v end end
+   res.profileAt=ownProfile.at;res.ownProfileAt=ownProfile.at
+  end
   if type(live)=='table' and live.nick==nick and live.server==srv and type(live.at)=='number' and now>=live.at and now-live.at<=120 and type(live.rows)=='table' then
    res.inventory=live.rows;res.invAt=live.at;res.invSource=live.complete and 'Собственный снимок BROOKS: все подтверждённые слоты' or 'Собственный снимок BROOKS: видимые слоты'
    res.inventoryMatching=live.complete==true or #live.rows>0;res.invSaved=false;res.knownQty=0;res.slotCount=live.slots or #live.rows;res.ownSnapshot=live.at
@@ -10739,7 +10819,7 @@ do
   if not nick then
    N.stage='error';N.note='Не удалось определить активного персонажа или сервер. Проверь, что персонаж загружен; /shevadiag поможет проверить причину.';N.data=nil;return
   end
-  N.stage='reading';N.step=0;N.note='Подключаю локальные источники…';N.started=os.time();N.pending={nick=nick,srv=srv};N.nextStep=0
+  N.autoOwner=nick..':'..srv;N.autoNext=os.time()+15;N.stage='reading';N.step=0;N.note='Подключаю локальные источники…';N.started=os.time();N.pending={nick=nick,srv=srv};N.nextStep=0
  end
  local function mtime(path)
   local ok,lfs=pcall(require,'lfs')
@@ -10750,7 +10830,19 @@ do
   local key=nick and (nick..':'..srv) or nil
   if N.taskOwner~=key then N.taskOwner=key;N.taskSince=key and os.time() or nil end
   if N.data and (N.data.nick~=nick or N.data.server~=srv)then N.data=nil;N.stage='idle';N.note='Персонаж изменился. Нажми сканировать.' end
-  if N.stage~='reading'then if N.data and N.data.sourceLimited and nick then local ok,s=pcall(uiSkins.trader.ownInventory,nick,srv,os.time());if ok and s and s.at~=N.data.ownSnapshot then N.request()end end;return end
+  if N.stage~='reading' then
+   if not nick then N.autoOwner=nil;N.autoNext=nil;N.autoStamp=nil;return end
+   local now=os.time()
+   if N.autoOwner~=key then N.autoOwner=key;N.autoNext=now+15;N.autoStamp=nil;N.request();return end
+   if now<(N.autoNext or 0) then return end;N.autoNext=now+15
+   local root0=getWorkingDirectory()..'/config/'
+   local stamp=table.concat({tostring(mtime(root0..'QWE Stats/data.json')or 0),tostring(mtime(root0..'QWE Stats/inv_'..nick..'.json')or 0),tostring(mtime(root0..'qwe_trade/inv_acc_'..nick..'.json')or 0)},':')
+   local old=N.autoStamp;N.autoStamp=stamp
+   local ok,s=pcall(uiSkins.trader.ownInventory,nick,srv,now)
+   local prOk,pr=pcall(function()if uiSkins.ownProfile then return uiSkins.ownProfile.current(srv,now)end end)
+   if (old and old~=stamp)or not N.data or (ok and s and s.at~=N.data.ownSnapshot)or(prOk and pr and pr.at~=N.data.ownProfileAt)then N.request()end
+   return
+  end
   local p=N.pending
   if not p or p.nick~=nick or p.srv~=srv then N.pending=nil;N.stage='error';N.note='Персонаж изменился.';return end
   local t=clockSeconds();if N.nextStep and t<N.nextStep then return end;N.nextStep=t+.115
@@ -10760,7 +10852,7 @@ do
   elseif N.step==2 then N.note='3/6 · Количество и заточки';local path=base..'qwe_trade/inv_mirror.json';p.mirror=N.read(path);p.mirrorAt=mtime(path);p.cache=N.read(base..'qwe_trade/inv_cache.json');p.ownerAfter=N.read(base..'qwe_trade/inv_owner.json')
   elseif N.step==3 then N.note='4/6 · Личный резерв и изображения';local path=base..'qwe_trade/inv_acc_'..nick..'.json';p.personal=N.read(path);p.personalAt=mtime(path);p.catalog=N.read(base..'Cripto_Shewa/scan-icons-v1/catalog.json')
    local taskPath=base..'QWE Stats/cef_event.bank.giveaway.updateDailyTasks.json';p.tasksAt=mtime(taskPath);p.tasks=N.read(taskPath);p.tasksBound=p.tasksAt and N.taskSince and p.tasksAt>N.taskSince and mtime(taskPath)==p.tasksAt and N.taskOwner==key or false
-  elseif N.step==4 then N.note='5/6 · Сверка бонусов и имущества';local now=os.time();local ok,res=pcall(N.build,p.stats,p.inv,p.mirror,nick,srv,now,p);if not ok then res=nil end;local ownOk,live=pcall(uiSkins.trader.ownInventory,nick,srv,now);local skinOk,skin=pcall(function()return getCharModel(PLAYER_PED)end);p.result=N.fromOwn(res,nick,srv,now,ownOk and live or nil,skinOk and skin or nil)
+  elseif N.step==4 then N.note='5/6 · Сверка бонусов и имущества';local now=os.time();local ok,res=pcall(N.build,p.stats,p.inv,p.mirror,nick,srv,now,p);if not ok then res=nil end;local ownOk,live=pcall(uiSkins.trader.ownInventory,nick,srv,now);local skinOk,skin=pcall(function()return getCharModel(PLAYER_PED)end);local prOk,pr=pcall(function()if uiSkins.ownProfile then return uiSkins.ownProfile.current(srv,now)end end);p.result=N.fromOwn(res,nick,srv,now,ownOk and live or nil,skinOk and skin or nil,prOk and pr or nil)
   else
    N.note='6/6 · Цены и готовые карточки';local res=p.result;local current=os.time()
    local curr=res.server==0 and 'vc'or'sa';pcall(uiSkins.marketParser.refreshInventoryExternal,res.server,current)
@@ -10786,7 +10878,7 @@ do
   if N.data then imgui.TextDisabled('Последнее сохранение • '..dt(N.data.invAt)..' | не запрос к серверу')end
  end
  function N.scanHeader()
-  if imgui.Button('Сканировать всё##brooksFullScan',V(math.min(280,imgui.GetContentRegionAvail().x),37))and N.stage~='reading'then N.request()end
+  if imgui.Button('Обновить данные##brooksFullScan',V(math.min(280,imgui.GetContentRegionAvail().x),37))and N.stage~='reading'then N.request()end
   scanStatus();imgui.Separator()
  end
  local nodes={
@@ -10958,10 +11050,227 @@ do
   end
   imgui.SetCursorScreenPos(p);imgui.Dummy(V(w,height));imgui.Spacing()
  end
- N.drawCard=card
+ N.drawCard=card;N.icon=getIcon
  end
  local function card(...)return N.drawCard(...)end
  function N.listRange(list)return 1,type(list)=='table'and #list or 0 end
+ function N.wardrobe(a)
+  local w=math.max(260,imgui.GetContentRegionAvail().x-2)
+  local p=imgui.GetCursorScreenPos();local d=imgui.GetWindowDrawList()
+  local list=a.set or {};local count=math.min(#list,60)
+  local function zone(v)
+   local s=v.name or '';local slot=tonumber(v.slot)
+   if v.typ==22 then return .50,.12 end
+   if v.typ==17 and slot==0 then return .50,.36 end
+   if v.typ==17 and slot==1 then return .73,.53 end
+   local z={ [0]={.50,.13},[1]={.50,.05},[2]={.28,.53},[3]={.50,.23},[4]={.69,.31},[5]={.68,.40},[6]={.43,.91},[7]={.57,.91},[8]={.77,.58} }
+   local q=z[slot];if q then return q[1],q[2]end
+   return .5,.52
+  end
+  local h=math.max(400,math.ceil(count/2)*84+40)
+  local narrow=w<610;local center=w*.5;local bodyW=math.min(205,w*.32);local bodyH=math.min(380,h-55)
+  local bodyX=p.x+center-bodyW/2;local bodyY=p.y+28+(h-bodyH-40)/2
+  local border=rgba(.30,.58,.80,.9)
+  d:AddRectFilled(p,V(p.x+w,p.y+h),rgba(.035,.075,.13,.99),12)
+  d:AddRect(p,V(p.x+w,p.y+h),border,12,15,1)
+  d:AddRectFilledMultiColor(V(bodyX,bodyY),V(bodyX+bodyW,bodyY+bodyH),rgba(.12,.25,.38,1),rgba(.055,.10,.19,1),rgba(.035,.075,.14,1),rgba(.08,.16,.25,1))
+  local key=tostring(a.server)..'-'..tostring(a.nick)..'-'..tostring(a.profile.skin or 'unknown')
+  local portraitPath=getWorkingDirectory()..'/config/Cripto_Shewa/portraits/'..key..'.png'
+  N.portraitCache=N.portraitCache or {}
+  local portrait=N.portraitCache[key]
+  if portrait==nil then
+   local ok,tex=pcall(imgui.CreateTextureFromFile,portraitPath);portrait=ok and tex or false;N.portraitCache[key]=portrait
+  end
+  local x=bodyX+bodyW*.5;local function pt(fx,fy)return V(bodyX+bodyW*fx,bodyY+bodyH*fy)end
+  if portrait then
+   d:AddImage(portrait,V(bodyX,bodyY),V(bodyX+bodyW,bodyY+bodyH),V(0,0),V(1,1),rgba(1,1,1,1))
+  else
+   -- A deliberately schematic empty stand; never impersonates the player's actual model.
+   local body=rgba(.60,.79,.94,.95);local shade=rgba(.37,.59,.76,1)
+    d:AddCircleFilled(pt(.50,.11),bodyW*.115,body,32)
+    d:AddRectFilled(pt(.455,.16),pt(.545,.24),shade,4)
+    d:AddTriangleFilled(pt(.31,.27),pt(.69,.27),pt(.60,.53),body)
+    d:AddTriangleFilled(pt(.31,.27),pt(.60,.53),pt(.40,.53),body)
+    d:AddRectFilled(pt(.39,.50),pt(.61,.59),body,7)
+    d:AddLine(pt(.34,.28),pt(.24,.43),body,bodyW*.089)
+    d:AddLine(pt(.24,.43),pt(.20,.55),shade,bodyW*.075)
+    d:AddCircleFilled(pt(.20,.55),bodyW*.048,body,18)
+    d:AddLine(pt(.66,.28),pt(.76,.43),body,bodyW*.089)
+    d:AddLine(pt(.76,.43),pt(.80,.55),shade,bodyW*.075)
+    d:AddCircleFilled(pt(.80,.55),bodyW*.048,body,18)
+    d:AddLine(pt(.445,.57),pt(.41,.77),body,bodyW*.12)
+    d:AddLine(pt(.41,.77),pt(.38,.94),shade,bodyW*.09)
+    d:AddLine(pt(.555,.57),pt(.59,.77),body,bodyW*.12)
+    d:AddLine(pt(.59,.77),pt(.62,.94),shade,bodyW*.09)
+    d:AddRectFilled(pt(.30,.92),pt(.44,.97),body,5)
+    d:AddRectFilled(pt(.56,.92),pt(.70,.97),body,5)
+    local t='СХЕМА СЕТА';local s=imgui.CalcTextSize(t);d:AddText(V(x-s.x/2,bodyY+bodyH+4),rgba(.75,.84,.92,1),t)
+  end
+  local cw=math.max(68,(w-bodyW)/2-27)
+  for i=1,count do
+   local v=list[i];local left=i%2==1;local ix=math.floor((i-1)/2)
+   local cy=p.y+18+ix*84;local cx=left and(p.x+9)or(p.x+w-cw-9)
+   local fx,fy=zone(v);local anchor=pt(fx,fy);local edge=V(left and cx+cw or cx,cy+40)
+   local lc=rgba(.42,.78,.96,.78)
+   d:AddLine(anchor,V(left and bodyX-7 or bodyX+bodyW+7,cy+40),lc,1);d:AddLine(V(left and bodyX-7 or bodyX+bodyW+7,cy+40),edge,lc,1)
+   d:AddCircleFilled(anchor,3.3,lc,12)
+   d:AddRectFilled(V(cx,cy),V(cx+cw,cy+76),rgba(.07,.15,.22,.98),7);d:AddRect(V(cx,cy),V(cx+cw,cy+76),border,7,15,1)
+   local size=narrow and 30 or 45;local tex=N.icon(v.id)
+   if tex then d:AddImage(tex,V(cx+5,cy+10),V(cx+5+size,cy+10+size),V(0,0),V(1,1),rgba(1,1,1,1))else d:AddRectFilled(V(cx+5,cy+10),V(cx+5+size,cy+10+size),rgba(.18,.30,.43,1),6)end
+   local title=v.name or 'Предмет';local limit=math.max(20,cw-size-15);local short=title;while #short>0 and imgui.CalcTextSize(short..'…').x>limit do local j=#short;while j>1 and short:byte(j)>=128 and short:byte(j)<=191 do j=j-1 end;short=short:sub(1,j-1) end;d:AddText(V(cx+size+9,cy+12),rgba(.88,.96,1,1),short==title and title or short..'…')
+   if v.rating then d:AddText(V(cx+7,cy+57),rgba(.48,.95,.66,1),tostring(v.rating))elseif v.enchant then d:AddText(V(cx+7,cy+57),rgba(.48,.95,.66,1),'+'..v.enchant)end
+  end
+  imgui.SetCursorScreenPos(p);imgui.Dummy(V(w,h));imgui.Spacing()
+  if not portrait then
+   imgui.TextWrapped('Манекен экипировки • точки крепления и реальные значки. Модель: '..tostring(a.profile.skin or '?'))
+  else imgui.TextDisabled('Снимок персонажа • схема точек крепления');end
+  if imgui.Button('Обновить снимок##wardrobe')then N.portraitCache[key]=nil end
+  imgui.TextWrapped('Далее — полные характеристики каждого надетого предмета.')
+ end
+
+ function N.dashboardData(stats,a,nick,now)
+  local result={profile={},stash={rows={},drops={},total=0,today=0,owned=0,types=0},set={slots={},bonuses={}},income={}}
+  local p=result.profile;local pass=asTable(a.pass)
+  if type(pass.premVip)=='boolean' then p.premium=pass.premVip end
+  p.premiumLevel=num(pass.premLevel,0,100);if type(pass.addVip)=='boolean' then p.addVip=pass.addVip end
+  if type(pass.medHas)=='boolean' then p.med=pass.medHas end;if type(pass.milHas)=='boolean' then p.mil=pass.milHas end
+  if type(a.hotel)=='boolean' then p.hotel=a.hotel end;p.passAt=num(pass.at,1577836800,4102444800)
+  p.mafia=num(a.mafia,0,1000000);p.divPerm=num(a.divPerm,0,1000000);p.divTemp=num(a.divTemp,0,1000000)
+  p.nftKnown=type(a.items)=='table';p.nft=0
+  for _,k in ipairs({'nft1','nft2','nft3'})do local v=asTable(asTable(a.items)[k]);if v.has==true then p.nft=p.nft+1 elseif v.has~=false then p.nftKnown=false end end
+  if not p.nftKnown then p.nft=nil end
+  local set=result.set;local equipped=asTable(a.set)
+  set.name=txt(equipped.preset,140);set.count=num(a.setTotal,1,10);set.current=num(a.setPage,1,10)
+  if set.count then for i=1,set.count do set.slots[i]={number=i,active=i==set.current,name=i==set.current and set.name or nil}end end
+  local worn=asTable(asTable(a.wornInfo).items)
+  local function percent(s)if type(s)~='string' then return end;local q=s:match('^%s*([%+%-]?%d+[%,%.]?%d*)%%%s*$');return q and tonumber((q:gsub(',','.')))end
+  local wanted={['Шанс кейса Anarchy в PayDay']='anarchy',['Скорость крафта']='craft',['КД тайников']='stash'}
+  set.color=nil
+  local mixed=false;local earliest=nil;local at=num(asTable(a.wornInfo).at,1577836800,4102444800)
+  for _,v in ipairs(worn)do
+   if type(v)=='table'then
+    if type(v.color)=='string' and v.color~='' then if set.color and set.color~=v.color then mixed=true else set.color=v.color end end
+    if type(v.burn)=='string' and at and at<=now then
+     local d=tonumber(v.burn:match('(%d+)%s*д%.'))or 0;local h=tonumber(v.burn:match('(%d+)%s*ч%.'))or 0;local m=tonumber(v.burn:match('(%d+)%s*мин%.'))or 0
+     if d+h+m>0 then local untilAt=at+d*86400+h*3600+m*60;if not earliest or untilAt<earliest then earliest=untilAt end end
+    end
+    for _,list in ipairs({asTable(v.bonuses),asTable(v.special)})do
+     for _,pair in ipairs(list)do if type(pair)=='table'then local key=wanted[pair[1]];local val=percent(pair[2]);if key and val and math.abs(val)<=100 then set.bonuses[key]=(set.bonuses[key]or 0)+val end end end
+    end
+   end
+  end
+  if mixed then set.color='Разные' end;set.burnAt=earliest
+  local day=os.date('%Y-%m-%d',now);local today=asTable(asTable(asTable(stats.days)[day])[nick]);local opens=asTable(today.open);local sources=asTable(asTable(stats.src)[nick])
+  local st=result.stash;local names={{'vc','Тайник Vice City'},{'ls','Тайник Лос Сантоса'},{'elon','Тайник Илона Маска'},{'plat','Сундук платиновой рулетки'},{'rould','Сундук рулетки (донат)'},{'roul','Сундук рулетки'}}
+  local rewards={};st.known=type(a.items)=='table';st.historyKnown=false;st.todayKnown=type(today.open)=='table'
+  for _,pair in ipairs(names)do
+   local k,name=pair[1],pair[2];local v=asTable(asTable(a.items)[k]);local h=asTable(sources[name]);local cnt=num(v.cnt,0,10000);if cnt==nil and v.has==false then cnt=0 end
+   local n=nil
+   for date,by in pairs(asTable(stats.days))do if type(date)=='string' and date:match('^%d%d%d%d%-%d%d%-%d%d$') and date<=day then
+    local rec=asTable(asTable(by)[nick]);if type(rec.open)=='table' then local q=num(rec.open[k],0,100000000);if q then n=(n or 0)+q elseif n==nil then n=0 end end
+   end end
+   local t=num(opens[k],0,100000000);if st.todayKnown and opens[k]==nil then t=0 end
+   if cnt and cnt>0 or n and n>0 or t and t>0 then
+    local row={name=name,count=cnt,today=t,total=n,ready=0,nextAt=nil,timerAt=num(v.timesAt,1577836800,4102444800)}
+    for _,x in ipairs(asTable(v.times))do local ts=num(x,1577836800,4102444800);if ts then if ts<=now then row.ready=row.ready+1 elseif not row.nextAt or ts<row.nextAt then row.nextAt=ts end end end
+    row.timerKnown=cnt~=nil and #asTable(v.times)==cnt and row.timerAt~=nil and row.timerAt<=now
+    if not row.timerKnown then row.ready=nil;row.nextAt=nil end
+    if cnt and cnt>0 then st.owned=st.owned+cnt;st.types=st.types+1 end
+    if t then st.today=st.today+t end;if n~=nil then st.total=st.total+n;st.historyKnown=true end
+    for name2,q in pairs(asTable(h.cnt))do local qty=num(q,1,100000000);if qty and txt(name2,220)then rewards[name2]=(rewards[name2]or 0)+qty end end
+    st.rows[#st.rows+1]=row
+   end
+  end
+  for name,q in pairs(rewards)do st.drops[#st.drops+1]={name=name,qty=q} end
+  table.sort(st.drops,function(x,y)return x.qty>y.qty or x.qty==y.qty and x.name<y.name end)
+  result.income.sources={};local incomeNames={salary='Зарплата',div='Дивиденды',deposit='Депозит',stash='Тайники',bonus='Бонусы',cont='Контейнеры',skin='Скин',mafia='Мафия',item='Предметы',donate='Донат'}
+  for key,label in pairs(incomeNames)do local v=asTable(asTable(today.k)[key]);local m=num(v.m,0,1e15);local az=num(v.az,0,1e15);if (m and m>0)or(az and az>0)then result.income.sources[#result.income.sources+1]={name=label,m=m,az=az}end end
+  table.sort(result.income.sources,function(x,y)return (x.m or 0)>(y.m or 0)end)
+  return result
+ end
+ function N.statsRange(dates,days,now)
+  local cutoff=os.date('*t',now);cutoff.day=cutoff.day-days+1;cutoff.hour=0;cutoff.min=0;cutoff.sec=0;cutoff.isdst=nil
+  local first=os.date('%Y-%m-%d',os.time(cutoff));local today=os.date('%Y-%m-%d',now);local r={money=0,online=0,moneyDays=0,onlineDays=0,rows={}}
+  for _,v in ipairs(dates or{})do if v.day>=first and v.day<=today then
+    if v.money~=nil then r.money=r.money+v.money;r.moneyDays=r.moneyDays+1 end
+    if v.online~=nil then r.online=r.online+v.online;r.onlineDays=r.onlineDays+1 end
+    r.rows[#r.rows+1]=v
+  end end
+  return r
+ end
+ function N.hourBins(rows,now,currency)
+  local day=os.date('%Y-%m-%d',now);local h=tonumber(os.date('%H',now));local bins={};local count=0
+  for i=0,h do bins[i+1]=0 end
+  for _,e in ipairs(rows or{})do
+   if type(e)=='table' and type(e.ts)=='number' and e.ts<=now and os.date('%Y-%m-%d',e.ts)==day and e.currency==currency and num(e.amount,0,1e12)and payday and payday:isPaydayCredit(e)then
+    local k=tonumber(os.date('%H',e.ts))+1;if bins[k]~=nil then bins[k]=bins[k]+e.amount;count=count+1 end
+   end
+  end
+  return bins,count
+ end
+ function N.iconByName(name)
+  if not N.nameIcons then
+   N.nameIcons={};local catalog=N.read(getWorkingDirectory()..'/config/Cripto_Shewa/my-stuff-catalog-v1.json')or{}
+   for id,v in pairs(catalog)do if type(v)=='table'and type(v[1])=='string' and tonumber(id) then
+    if N.nameIcons[v[1]]~=nil then N.nameIcons[v[1]]=false else N.nameIcons[v[1]]=tonumber(id)end
+   end end
+  end
+  return N.nameIcons[name]or nil
+ end
+ local function status(v)if v==nil then return 'Нет данных' elseif v then return 'Есть' else return 'Нет' end end
+ local function kpi(key,title,val,detail)
+  local l={};if detail then datum(l,'Данные',detail)end;card(key,title..'  •  '..tostring(val or '—'),'chart',nil,l)
+ end
+ local function grid(n,rows,fn)
+  if #rows==0 then return end
+  local avail=imgui.GetContentRegionAvail().x;local cols=avail>=700 and n or avail>=450 and math.min(n,2)or 1
+  imgui.Columns(cols,'##dashboardGrid'..tostring(rows),false)
+  for i,v in ipairs(rows)do fn(v,i);imgui.NextColumn()end
+  imgui.Columns(1)
+ end
+ local function hours(v)if v==nil then return 'Нет данных' end;return math.floor(v/3600)..' ч '..math.floor(v%3600/60)..' мин' end
+ function N.profileDashboard(a)
+  local x=a.dashboard and a.dashboard.profile or {};local p=a.profile
+  local l={};datum(l,'Сервер',a.serverName);datum(l,'Уровень',p.level);datum(l,'Работа',p.job);datum(l,'Организация',p.organization);datum(l,'Семья',p.family)
+  datum(l,'VIP',p.vip);datum(l,'Premium уровень',x.premiumLevel);datum(l,'Скан',dt(a.profileAt))
+  card('dash-profile',a.nick,'bag',nil,l)
+  if p.exp and p.need and p.need>0 then imgui.ProgressBar(math.min(1,p.exp/p.need),V(-1,20),p.exp..' / '..p.need..' EXP')end
+  grid(3,{{'AZ',p.az},{'BTC',p.btc},{'ASC',p.asc}},function(v,i)kpi('money'..i,v[1],v[2],p.coinsAt and dt(p.coinsAt)or 'Последний скан')end)
+  imgui.Text('Документы и статусы')
+  grid(3,{{'Военный билет',x.mil},{'Медкарта',x.med},{'Отель',x.hotel},{'ADD VIP',x.addVip},{'Premium',x.premium}},function(v,i)kpi('doc'..i,v[1],status(v[2]),x.passAt and dt(x.passAt)or nil)end)
+  local l2={};datum(l2,'Монеты мафии в инвентаре',x.mafia);datum(l2,'Вечные договоры',x.divPerm);datum(l2,'Временные договоры',x.divTemp);datum(l2,'НФТ контейнеры',x.nft)
+  card('profile-props','Награды, договоры и НФТ','bag',nil,l2)
+  if a.dashboard then local rows=a.dashboard.stash.rows;if #rows>0 then imgui.Text('Тайники и сундуки');for i,v in ipairs(rows)do local l={};datum(l,'Количество',v.count);datum(l,'Готово по сохранённым таймерам',v.ready);datum(l,'Следующая готовность',v.nextAt and dt(v.nextAt));card('profile-stash'..i,v.name,'bag',N.iconByName(v.name),l)end end end
+  if imgui.Button('Все тайники##profileStash')then tab=44 end
+ end
+ function N.stashDashboard(a)
+  local s=a.dashboard and a.dashboard.stash;if not s then imgui.TextWrapped('Нет подтверждённых данных тайников. Открой игровой инвентарь и просканируй профиль.');return end
+  grid(3,{{'Тайники и сундуки',s.known and s.owned or nil,s.types..' видов'},{'Открыто сегодня',s.todayKnown and s.today or nil},{'За всё время',s.historyKnown and s.total or nil}},function(v,i)kpi('stash-kpi'..i,v[1],v[2],v[3])end)
+  grid(2,s.rows,function(v,i)local l={};datum(l,'В наличии',v.count);datum(l,'Сегодня',v.today);datum(l,'Всего',v.total);if v.timerKnown then datum(l,'Готово',v.ready);datum(l,'Следующий',v.nextAt and dt(v.nextAt));datum(l,'Таймеры получены',dt(v.timerAt))end;card('stash-row'..i,v.name,'bag',N.iconByName(v.name),l)end)
+  imgui.Text('Супер-призы • подтверждённые находки')
+  local prizeList={{name='Набор реставрации для аксессуара'},{name='Платиновый ящик с секретной машиной'}}
+  for _,p in ipairs(prizeList)do for _,v in ipairs(s.drops)do if v.name==p.name then p.qty=v.qty end end end
+  grid(2,prizeList,function(v,i)local l={};datum(l,'Зафиксировано',v.qty or(s.historyKnown and 'Пока не выпадал' or 'Нет истории'));card('stash-super'..i,v.name,'bag',N.iconByName(v.name),l)end)
+  imgui.Text('Выпавшие предметы • история персонажа')
+  kpi('stash-drops','Разных предметов',#s.drops,'Цена не рассчитана без подтверждённых котировок')
+  grid(3,s.drops,function(v,i)local l={};datum(l,'Получено',v.qty);card('drop'..i,v.name,'bag',N.iconByName(v.name),l)end)
+ end
+ function N.statsDashboard(a)
+  N.period=N.period or 1
+  for _,n in ipairs({1,7,14,30})do if imgui.Button((n==1 and 'Сегодня'or n..' дней')..'##statperiod'..n)then N.period=n end;if n~=30 then imgui.SameLine()end end
+  local now=os.time();local r=N.statsRange(a.dates,N.period,now);local today=N.statsRange(a.dates,1,now);local yesterday=N.statsRange(a.dates,1,now-86400);local month=N.statsRange(a.dates,30,now)
+  local function money(x)return x.moneyDays>0 and priceLabel(x.money,'sa')or 'Нет данных'end
+  grid(4,{{'Сегодня',money(today)},{'Вчера',money(yesterday)},{'За период',money(r)},{'30 дней',money(month)}},function(v,i)kpi('stats-kpi'..i,v[1],v[2])end)
+  grid(3,{{'Онлайн сегодня',hours(today.onlineDays>0 and today.online or nil)},{'Онлайн вчера',hours(yesterday.onlineDays>0 and yesterday.online or nil)},{'Доход за час',r.online>0 and r.moneyDays>0 and priceLabel(r.money*3600/r.online,'sa')or 'Нет данных'}},function(v,i)kpi('online-kpi'..i,v[1],v[2])end)
+  imgui.Text('Доход по часам сегодня • собственный журнал BROOKS')
+  local rows=payday and payday:rows('today')or{};local bins,count=N.hourBins(rows,now,a.server==0 and 'VC$'or '$')
+  if count>0 and #bins>1 then local pts=ffi.new('float[?]',#bins);for i,v in ipairs(bins)do pts[i-1]=v end;imgui.PlotLines('##brooksHourly',pts,#bins,0,nil,nil,nil,V(-1,150));imgui.TextDisabled('00:00 — '..os.date('%H:00',now)..' · Только зафиксированные начисления, не весь доход.')else imgui.TextWrapped('Почасовой график появится после реальных записей BROOKS.')end
+  local sources=a.dashboard and a.dashboard.income.sources or {}
+  if #sources>0 then imgui.Text('Источники дохода сегодня');grid(2,sources,function(v,i)local l={};datum(l,'Деньги',v.m and priceLabel(v.m,'sa'));datum(l,'AZ',v.az);card('stats-source'..i,v.name,'chart',nil,l)end)end
+  imgui.Text('История по дням')
+  for i,v in ipairs(r.rows)do local l={};datum(l,'Доход',v.money and priceLabel(v.money,'sa'));datum(l,'Онлайн',hours(v.online));card('statday'..i,v.day,'chart',nil,l)end
+ end
+
  function N.page(id)
   N.scanHeader()
   local a=N.data
@@ -10970,17 +11279,7 @@ do
   local curr=a.server==0 and 'vc'or'sa'
   local function headline(s,value)uiSkins.reliefText(s..'  '..tostring(value or'—'),C(.40,.96,.66,1),uiSkins.winterNavFont or headingFont,nil,2);imgui.Spacing()end
   if id==39 then
-   headline(a.nick,a.serverName)
-   local l={};datum(l,'Модель скина',a.profile.skin);datum(l,'Название',a.skinName);datum(l,'Уровень',a.profile.level);datum(l,'Опыт',a.profile.exp and a.profile.need and a.profile.exp..' / '..a.profile.need);datum(l,'VIP',a.profile.vip);datum(l,'AZ',a.profile.az);datum(l,'Сохранено',dt(a.profileAt))
-   datum(l,'Организация',a.profile.organization);datum(l,'Должность / ранг',a.profile.rank);datum(l,'Работа',a.profile.job);datum(l,'Семья',a.profile.family)
-   card('profile',a.skinName or 'Твой персонаж','bag',nil,l)
-   local coin={}
-   datum(coin,'BTC',a.profile.btc~=nil and a.profile.btc or 'Нет данных')
-   datum(coin,'ASC',a.profile.asc~=nil and a.profile.asc or 'Нет данных')
-   datum(coin,'Снимок монет',a.profile.coinsAt and dt(a.profile.coinsAt)or 'Дата не подтверждена')
-   datum(coin,'Движение монет','Нет подтверждённой истории операций')
-   card('coins','Игровые монеты · сохранение','bag',nil,coin)
-   if a.profile.exp and a.profile.need and a.profile.need>0 then imgui.ProgressBar(math.min(1,a.profile.exp/a.profile.need),V(-1,18),'EXP')end
+   N.profileDashboard(a)
    separator()
    headline('Ежедневные задания',#(a.tasks or {}))
    if not a.tasksBound then imgui.TextWrapped('Список заданий из последнего сохранения. Личный прогресс пока не подтверждён для этого персонажа.')end
@@ -10994,6 +11293,13 @@ do
   elseif id==34 then
    if imgui.Button('Справочник охранников и аур##knowledgeSet')then tab=32 end
    headline('Твой сет',#a.set..' элементов')
+   local st=a.dashboard and a.dashboard.set
+   if st then
+    grid(3,st.slots,function(v,i)kpi('set-slot'..i,'Слот '..v.number,v.name or 'Не прочитан',v.active and 'Надет' or 'Не надет')end)
+    local b=st.bonuses;grid(3,{{'Шанс Anarchy',b.anarchy},{'Скорость крафта',b.craft},{'КД тайников',b.stash}},function(v,i)kpi('set-bonus'..i,v[1],v[2]~=nil and (tostring(v[2])..'%')or nil,'Сумма наблюдаемых свойств')end)
+    if st.color then row('Окрас',st.color)end;if st.burnAt then row('Выгорание',st.burnAt<=os.time()and 'По сохранённому таймеру уже выгорает' or dt(st.burnAt))end
+   end
+   N.wardrobe(a)
    row('Среднее качество',a.setQuality);row('Модель скина',a.profile.skin);row('Данные сета',dt(a.setAt))
    local lo,hi=N.listRange(a.set)
    for i=lo,hi do local v=a.set[i];local l={}
@@ -11034,12 +11340,9 @@ do
     card('inv'..i,v.name,'bag',v.id,l)
    end
   elseif id==38 then
-   headline('История',#a.dates..' дней');local max=1
-   for _,v in ipairs(a.dates)do if v.money and v.money>max then max=v.money end end
-   local lo,hi=N.listRange(a.dates)
-   for i=lo,hi do local v=a.dates[i];local l={};datum(l,'Доход',v.money and priceLabel(v.money,'sa')or'Нет данных');datum(l,'Онлайн',v.online and math.floor(v.online/3600)..'ч '..math.floor(v.online%3600/60)..'м')
-    card('stats'..i,v.day,'chart',nil,l);if v.money then imgui.PushStyleColor(imgui.Col.PlotHistogram,C(.25,.88,.46,1));imgui.ProgressBar(v.money/max,V(-1,13),'');imgui.PopStyleColor()end
-   end
+   N.statsDashboard(a)
+  elseif id==44 then
+   N.stashDashboard(a)
   end
  end
 end
@@ -11050,9 +11353,9 @@ do
  uiSkins.penthouse=P
  local V,C=imgui.ImVec2,imgui.ImVec4
  local function rgba(r,g,b,a)return imgui.GetColorU32Vec4(C(r,g,b,a or 1))end
- local nav={{'Инвентарь',37,'bag'},{'Мой сет',34,'set'},{'Имущество',36,'house'},{'Транспорт',35,'car'},{'Цены',8,'price'},{'Скупка',43,'price'},{'Статистика',38,'stats'},{'Профиль',39,'person'},{'Настройки',10,'gear'},{'Карта подарков',42,'bag'},{'Калькулятор',41,'calc'},{'Все функции',40,'all'}}
- local actions={{'Профиль',39},{'Мой сет',34},{'Транспорт',35},{'Имущество',36},{'Инвентарь',37},{'Статистика',38},{'Пейдей',13},{'Telegram',24},{'Средние цены',8},{'История цен',12},{'Умный рынок',21},{'Сканер лавок',20},{'Оценка обмена',29},{'Склад',26},{'Скупка',43},{'Лавка',27},{'Логи',28},{'История продаж',31},{'АвтоБазар',18},{'Донат-скидки',25},{'Аксессуары',23},{'Очереди серверов',11},{'Прямой скан инвентаря',33},{'База знаний',32},{'Карта подарков',42},{'Калькулятор',41}}
- local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[9]='Мой сет'}
+ local nav={{'Инвентарь',37,'bag'},{'Мой сет',34,'set'},{'Имущество',36,'house'},{'Транспорт',35,'car'},{'Цены',8,'price'},{'Скупка',43,'price'},{'Статистика',38,'stats'},{'Тайники',44,'bag'},{'Профиль',39,'person'},{'Настройки',10,'gear'},{'Карта подарков',42,'bag'},{'Калькулятор',41,'calc'},{'Все функции',40,'all'}}
+ local actions={{'Профиль',39},{'Мой сет',34},{'Транспорт',35},{'Имущество',36},{'Инвентарь',37},{'Статистика',38},{'Тайники',44},{'Пейдей',13},{'Telegram',24},{'Средние цены',8},{'История цен',12},{'Умный рынок',21},{'Сканер лавок',20},{'Оценка обмена',29},{'Склад',26},{'Скупка',43},{'Лавка',27},{'Логи',28},{'История продаж',31},{'АвтоБазар',18},{'Донат-скидки',25},{'Аксессуары',23},{'Очереди серверов',11},{'Прямой скан инвентаря',33},{'База знаний',32},{'Карта подарков',42},{'Калькулятор',41}}
+ local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[44]='Тайники',[9]='Мой сет'}
  function P.layout(w,h,active)
   local gap=12
   local top=64
@@ -11167,7 +11470,7 @@ do
  end
  function P.content()
   local N=uiSkins.vice
-  if tab>=34 and tab<=39 then
+  if (tab>=34 and tab<=39) or tab==44 then
    N.page(tab)
    elseif tab==43 then uiSkins.trader.buyDraw()
    elseif tab==42 then uiSkins.trader.presentDraw()
@@ -11199,7 +11502,7 @@ do
    imgui.SetNextWindowSize(V(width,height),imgui.Cond.Always);boot.center=false;boot.screenW=sw;boot.screenH=sh
   else imgui.SetNextWindowSize(V(width,height),imgui.Cond.FirstUseEver)end
   if imgui.Begin(cfg.name..'###CriptoShewaMain',opened,imgui.WindowFlags.NoCollapse+imgui.WindowFlags.NoTitleBar+(imgui.WindowFlags.NoScrollbar or 0)+(imgui.WindowFlags.NoScrollWithMouse or 0))then
-   local N=uiSkins.vice;N.tick()
+   local N=uiSkins.vice
    local p=imgui.GetWindowPos();local size=imgui.GetWindowSize()
    P.backgroundDraw(p,size.x,size.y)
    imgui.SetCursorScreenPos(V(p.x+15,p.y+12))
@@ -11400,6 +11703,7 @@ local function runMain()
         wait(0)
         priceArchive:poll();boot:run("market-auto",uiSkins.avgMarket.tick);gathering.poll();boot:run('my-stuff-trunk',uiSkins.myStuff.trunkTick);boot:run('tools-hub',uiSkins.toolsHub.tick);boot:run('auto-market',uiSkins.autoMarket.tick);boot:run('market-parser',uiSkins.marketParser.tick);boot:run('central-pickup',uiSkins.pickupPrices.tick)
         boot:run('inventory-progress',uiSkins.trader.inventoryTick,os.time())
+        boot:run('profile-auto-scan',uiSkins.vice.tick)
         pollServers()
         if uiSkins.donateDeals then boot:run('donate-deals',uiSkins.donateDeals.tick)end
         pollUpdates()

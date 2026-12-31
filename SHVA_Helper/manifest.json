@@ -1,9 +1,9 @@
 {
   "schema": 1,
   "channel": "stable",
-  "version": "2.10.36",
-  "size": 692206,
-  "sha256": "102577d3cecac4eab8a5ff12cdefd2ad4c98b71ee2477a7a2e78bacd9623c185",
-  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/7e6c134604122b735bcbdc38de01c111c333620d/SHVA_Helper/releases/BROOKS_Helper.lua",
-  "notes": "Скупка: каталог, список, бюджет, количество, цены, остаток и пресеты. Самостоятельное чтение открытого инвентаря игрока. Исправление окна цен ЦР."
+  "version": "2.10.39",
+  "size": 715666,
+  "sha256": "9a001ccc06e00fab9d63d1ace26cf3463dd333f07d02d52328d531b18a3b45e5",
+  "url": "https://raw.githubusercontent.com/xromxgame-lgtm/-/cc2d54b37f5c8c07c45daf082fa8f719129695c1/SHVA_Helper/releases/BROOKS_Helper.lua",
+  "notes": "Пассивное автосканирование при входе, профиль с документами и валютами, статистика по периодам, манекен с выносками и бонусами сета, тайники и история выпадений. Скупка и ранее выпущенные функции сохранены."
 }

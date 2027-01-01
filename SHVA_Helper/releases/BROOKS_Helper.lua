@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.42-brooks-images')
+script_version('2.10.43-brooks-dashboard')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.42-brooks-images',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.43-brooks-dashboard',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -10990,17 +10990,21 @@ do
   N.step=N.step+1
  end
  local function scanStatus()
-  local green=C(.20,.90,.47,1)
-  local col=N.stage=='error'and C(1,.45,.41,1)or N.stage=='ready'and green or C(.70,.84,.99,1)
-  uiSkins.reliefText(N.note,col,nil,nil,1)
-  if N.stage=='reading'or N.stage=='ready'or N.stage=='partial'then
-   uiSkins.scanProgress(N.step,N.stage=='reading',cfg.animation~=false,clockSeconds())
-  end
-  if N.data then imgui.TextDisabled('Последнее сохранение • '..dt(N.data.invAt)..' | не запрос к серверу')end
+  local col=N.stage=='error'and C(1,.47,.42,1)or N.stage=='ready'and C(.36,.90,.70,1)or C(.72,.81,.94,1)
+  imgui.TextColored(col,N.note or '')
+  if N.stage=='reading'then uiSkins.scanProgress(N.step,true,cfg.animation~=false,clockSeconds())end
+  if N.data then imgui.TextDisabled('Сохранено: '..dt(N.data.invAt)..'  •  Автоскан включён')end
  end
  function N.scanHeader()
-  if imgui.Button('Обновить данные##brooksFullScan',V(math.min(280,imgui.GetContentRegionAvail().x),37))and N.stage~='reading'then N.request()end
-  scanStatus();imgui.Separator()
+  if N.stage=='ready' and N.data and imgui.GetContentRegionAvail().x>=620 then
+   imgui.TextColored(C(.36,.90,.70,1),'Синхронизировано');imgui.SameLine(0,12);imgui.TextDisabled(dt(N.data.invAt))
+   imgui.SameLine(0,18)
+   if imgui.Button('Обновить##brooksFullScan',V(132,25))then N.request()end
+  else
+   if imgui.Button('Обновить данные##brooksFullScan',V(math.min(190,imgui.GetContentRegionAvail().x),28))and N.stage~='reading'then N.request()end
+   scanStatus()
+  end
+  imgui.Spacing()
  end
  local nodes={
   {'Мой сет',34,'◆',{1,.32,.73},-90},
@@ -11103,15 +11107,17 @@ do
   local shades={{.34,.60,.80},{.65,.43,.29},{.39,.70,.53},{.65,.52,.77},{.80,.58,.34}}
   return shades[seed%#shades+1],seed
  end
- function N.cardHeight(width,title,lines)
-  local img=math.min(94,math.max(58,width*.18));local textW=math.max(70,width-img-34)
-  local height=22
-  for _,v in ipairs(lines)do height=height+math.max(20,imgui.CalcTextSize(v.label..': '..v.value,nil,false,textW).y+5)end
-  local nameFont=uiSkins.winterNavFont or headingFont
+ function N.cardHeight(width,title,lines,kind)
+  local img=(kind=='chart'or kind=='profile')and 0 or math.min(72,math.max(48,width*.19))
+  local textW=math.max(70,width-(img>0 and img+25 or 22))
+  local nameFont=headingFont
   if nameFont then imgui.PushFont(nameFont)end
-  local nameHeight=math.max(27,imgui.CalcTextSize(title,nil,false,textW).y+8)
+  local nameHeight=math.max(21,imgui.CalcTextSize(title,nil,false,textW).y+4)
   if nameFont then imgui.PopFont()end
-  return math.max(img+38,height+nameHeight+32),img,textW,nameFont
+  local detailHeight=0
+  for _,v in ipairs(lines)do detailHeight=detailHeight+math.max(22,imgui.CalcTextSize(v.label..': '..v.value,nil,false,textW).y+6)end
+  local height=math.max(img+23,nameHeight+detailHeight+(img>0 and 22 or 0)+23)
+  return height,img,textW,nameFont
  end
  local function artwork(d,p,img,kind,key,title)
   local shades,seed=paletteFor(key..title)
@@ -11159,22 +11165,24 @@ do
   d:AddRect(p,xy(1,1),col(.37,.57,.72,.8),9,15,1)
  end
  local function card(key,title,kind,id,lines)
-  local w=math.max(100,imgui.GetContentRegionAvail().x-2);local height,img,textW,nameFont=N.cardHeight(w,title,lines)
+  local w=math.max(100,imgui.GetContentRegionAvail().x-2);local height,img,textW,nameFont=N.cardHeight(w,title,lines,kind)
   local p=imgui.GetCursorScreenPos();local wp=imgui.GetWindowPos();local wh=imgui.GetWindowSize().y
-  -- Don't allocate textures or issue draw calls for offscreen cards.
   if p.y+height>=wp.y-20 and p.y<=wp.y+wh+20 then
    local d=imgui.GetWindowDrawList()
-   d:AddRectFilled(p,V(p.x+w,p.y+height),rgba(.095,.116,.145,1),8)
-   d:AddRect(p,V(p.x+w,p.y+height),rgba(.23,.29,.37,.85),8,15,1)
-
-   local thumb=V(p.x+9,p.y+11);local texture=getIcon(id)
-   if texture then
-    d:AddImage(texture,thumb,V(thumb.x+img,thumb.y+img),V(0,0),V(1,1),rgba(1,1,1,1))
-   else artwork(d,thumb,img,kind,key,title)end
-   imgui.SetCursorScreenPos(V(p.x+img+20,p.y+10))
-   imgui.BeginGroup()
-   uiSkins.reliefText(title,C(.91,.96,1,1),nameFont,textW,0)
-   if not texture then imgui.TextDisabled(kind=='house'and'Иллюстрация дома, не фото' or 'Иллюстрация, не фото')end
+   d:AddRectFilled(p,V(p.x+w,p.y+height),rgba(.085,.103,.132,1),9)
+   d:AddRect(p,V(p.x+w,p.y+height),rgba(.20,.27,.35,.82),9,15,1)
+   if kind=='profile' then d:AddRectFilled(V(p.x+1,p.y+10),V(p.x+4,p.y+height-10),rgba(.32,.85,.72,1),2)end
+   local textX=p.x+12
+   local texture
+   if img>0 then
+    local thumb=V(p.x+9,p.y+10);texture=getIcon(id)
+    if texture then d:AddImage(texture,thumb,V(thumb.x+img,thumb.y+img),V(0,0),V(1,1),rgba(1,1,1,1))
+    else artwork(d,thumb,img,kind,key,title)end
+    textX=p.x+img+18
+   end
+   imgui.SetCursorScreenPos(V(textX,p.y+10));imgui.BeginGroup()
+   uiSkins.reliefText(title,C(.95,.97,1,1),nameFont,textW,0)
+   if img>0 and not texture then imgui.TextDisabled(kind=='house'and'Условный вид' or 'Иллюстрация')end
    for _,v in ipairs(lines)do imgui.TextWrapped(v.label..': '..v.value)end
    imgui.EndGroup()
   end
@@ -11349,35 +11357,60 @@ do
   return N.nameIcons[name]or nil
  end
  local function status(v)if v==nil then return 'Нет данных' elseif v then return 'Есть' else return 'Нет' end end
+ -- Compact metric tiles without fake item art.
+ function N.kpiHeight(w,title,value,detail)
+  local tw=math.max(52,w-24)
+  local th=math.max(20,imgui.CalcTextSize(title,nil,false,tw).y)
+  if headingFont then imgui.PushFont(headingFont)end
+  local vh=math.max(24,imgui.CalcTextSize(value,nil,false,tw).y)
+  if headingFont then imgui.PopFont()end
+  local dh=detail and math.max(19,imgui.CalcTextSize(detail,nil,false,tw).y)or 0
+  return math.max(86,th+vh+dh+35)
+ end
  local function kpi(key,title,val,detail)
-  local l={};if detail then datum(l,'Данные',detail)end;card(key,title..'  •  '..tostring(val or '—'),'chart',nil,l)
+  local w=math.max(100,imgui.GetContentRegionAvail().x-2);local value=tostring(val==nil and '—'or val)
+  local h=N.kpiHeight(w,title,value,detail)
+  local p=imgui.GetCursorScreenPos();local d=imgui.GetWindowDrawList()
+  local active=key=='stats-kpi1'or key=='stash-kpi1'or key=='money1'
+  d:AddRectFilled(p,V(p.x+w,p.y+h),active and rgba(.105,.20,.205,1)or rgba(.085,.103,.132,1),9)
+  d:AddRect(p,V(p.x+w,p.y+h),active and rgba(.33,.82,.70,.9)or rgba(.25,.32,.40,.75),9,15,1)
+  if active then d:AddRectFilled(V(p.x+12,p.y+1),V(p.x+w-12,p.y+3),rgba(.33,.82,.70,1),2)end
+  imgui.SetCursorScreenPos(V(p.x+11,p.y+9));imgui.BeginGroup()
+  uiSkins.reliefText(title,C(.67,.76,.85,1),nil,math.max(52,w-24),0)
+  uiSkins.reliefText(value,val==nil and C(.68,.72,.79,1)or C(.64,.98,.84,1),headingFont,math.max(52,w-24),0)
+  if detail then imgui.TextWrapped(detail)end
+  imgui.EndGroup()
+  imgui.SetCursorScreenPos(p);imgui.Dummy(V(w,h));imgui.Spacing()
  end
  local function grid(n,rows,fn)
   if #rows==0 then return end
-  local avail=imgui.GetContentRegionAvail().x;local cols=avail>=700 and n or avail>=450 and math.min(n,2)or 1
-  imgui.Columns(cols,'##dashboardGrid'..tostring(rows),false)
+  local avail=imgui.GetContentRegionAvail().x
+  local cols=avail>=780 and n or avail>=480 and math.min(n,2)or 1
+  N.gridSerial=(N.gridSerial or 0)+1
+  imgui.Columns(cols,'##dashboardGrid'..N.gridSerial,false)
   for i,v in ipairs(rows)do fn(v,i);imgui.NextColumn()end
   imgui.Columns(1)
  end
+ N.grid=grid
  local function hours(v)if v==nil then return 'Нет данных' end;return math.floor(v/3600)..' ч '..math.floor(v%3600/60)..' мин' end
  function N.profileDashboard(a)
   local x=a.dashboard and a.dashboard.profile or {};local p=a.profile
   local l={};datum(l,'Сервер',a.serverName);datum(l,'Уровень',p.level);datum(l,'Работа',p.job);datum(l,'Организация',p.organization);datum(l,'Семья',p.family)
   datum(l,'VIP',p.vip);datum(l,'Premium уровень',x.premiumLevel);datum(l,'Скан',dt(a.profileAt))
-  card('dash-profile',a.nick,'bag',nil,l)
+  card('dash-profile',a.nick,'profile',nil,l)
   if p.exp and p.need and p.need>0 then imgui.ProgressBar(math.min(1,p.exp/p.need),V(-1,20),p.exp..' / '..p.need..' EXP')end
   grid(3,{{'AZ',p.az},{'BTC',p.btc},{'ASC',p.asc}},function(v,i)kpi('money'..i,v[1],v[2],p.coinsAt and dt(p.coinsAt)or 'Последний скан')end)
   imgui.Text('Документы и статусы')
   grid(3,{{'Военный билет',x.mil},{'Медкарта',x.med},{'Отель',x.hotel},{'ADD VIP',x.addVip},{'Premium',x.premium}},function(v,i)kpi('doc'..i,v[1],status(v[2]),x.passAt and dt(x.passAt)or nil)end)
   local l2={};datum(l2,'Монеты мафии в инвентаре',x.mafia);datum(l2,'Вечные договоры',x.divPerm);datum(l2,'Временные договоры',x.divTemp);datum(l2,'НФТ контейнеры',x.nft)
-  card('profile-props','Награды, договоры и НФТ','bag',nil,l2)
-  if a.dashboard then local rows=a.dashboard.stash.rows;if #rows>0 then imgui.Text('Тайники и сундуки');for i,v in ipairs(rows)do local l={};datum(l,'Количество',v.count);datum(l,'Готово по сохранённым таймерам',v.ready);datum(l,'Следующая готовность',v.nextAt and dt(v.nextAt));card('profile-stash'..i,v.name,'bag',N.iconByName(v.name),l)end end end
+  card('profile-props','Награды, договоры и НФТ','chart',nil,l2)
+  if a.dashboard then local rows=a.dashboard.stash.rows;if #rows>0 then imgui.Text('Тайники и сундуки');grid(2,rows,function(v,i)local l={};datum(l,'Количество',v.count);datum(l,'Готово по сохранённым таймерам',v.ready);datum(l,'Следующая готовность',v.nextAt and dt(v.nextAt));card('profile-stash'..i,v.name,'bag',N.iconByName(v.name),l)end) end end
   if imgui.Button('Все тайники##profileStash')then tab=44 end
  end
  function N.stashDashboard(a)
   local s=a.dashboard and a.dashboard.stash;if not s then imgui.TextWrapped('Нет подтверждённых данных тайников. Открой игровой инвентарь и просканируй профиль.');return end
   grid(3,{{'Тайники и сундуки',s.known and s.owned or nil,s.types..' видов'},{'Открыто сегодня',s.todayKnown and s.today or nil},{'За всё время',s.historyKnown and s.total or nil}},function(v,i)kpi('stash-kpi'..i,v[1],v[2],v[3])end)
-  grid(2,s.rows,function(v,i)local l={};datum(l,'В наличии',v.count);datum(l,'Сегодня',v.today);datum(l,'Всего',v.total);if v.timerKnown then datum(l,'Готово',v.ready);datum(l,'Следующий',v.nextAt and dt(v.nextAt));datum(l,'Таймеры получены',dt(v.timerAt))end;card('stash-row'..i,v.name,'bag',N.iconByName(v.name),l)end)
+  grid(3,s.rows,function(v,i)local l={};datum(l,'В наличии',v.count);datum(l,'Сегодня',v.today);datum(l,'Всего',v.total);if v.timerKnown then datum(l,'Готово',v.ready);datum(l,'Следующий',v.nextAt and dt(v.nextAt));datum(l,'Таймеры получены',dt(v.timerAt))end;card('stash-row'..i,v.name,'bag',N.iconByName(v.name),l)end)
   imgui.Text('Супер-призы • подтверждённые находки')
   local prizeList={{name='Набор реставрации для аксессуара'},{name='Платиновый ящик с секретной машиной'}}
   for _,p in ipairs(prizeList)do for _,v in ipairs(s.drops)do if v.name==p.name then p.qty=v.qty end end end
@@ -11385,6 +11418,38 @@ do
   imgui.Text('Выпавшие предметы • история персонажа')
   kpi('stash-drops','Разных предметов',#s.drops,'Цена не рассчитана без подтверждённых котировок')
   grid(3,s.drops,function(v,i)local l={};datum(l,'Получено',v.qty);card('drop'..i,v.name,'bag',N.iconByName(v.name),l)end)
+ end
+ function N.drawHourly(bins,currency)
+  if type(bins)~='table'or #bins<1 then return false end
+  local maxv=0
+  for _,v in ipairs(bins)do if type(v)~='number'or v<0 or v~=v or v==math.huge then return false end;maxv=math.max(maxv,v)end
+  local p=imgui.GetCursorScreenPos();local w=math.max(180,imgui.GetContentRegionAvail().x-2)
+  local h=178;local d=imgui.GetWindowDrawList()
+  d:AddRectFilled(p,V(p.x+w,p.y+h),rgba(.065,.087,.119,1),9)
+  d:AddRect(p,V(p.x+w,p.y+h),rgba(.20,.29,.38,.9),9,15,1)
+  local x1=p.x+70;local x2=p.x+w-18;local y1=p.y+16;local y2=p.y+h-28
+  local scale=math.max(1,maxv)
+  for i=0,4 do
+   local y=y2-(y2-y1)*i/4
+   d:AddLine(V(x1,y),V(x2,y),rgba(.29,.35,.45,.42),1)
+   local label=string.format('%.0f',maxv*i/4)
+   if #label>6 then label=string.format('%.1fM',maxv*i/4000000)end
+   d:AddText(V(p.x+8,y-7),rgba(.62,.72,.81,1),label)
+  end
+  local function pt(i) return V(x1+(x2-x1)*(i-1)/math.max(1,#bins-1),y2-(y2-y1)*bins[i]/scale)end
+  for i=1,#bins-1 do
+   local u,v=pt(i),pt(i+1)
+   d:AddTriangleFilled(u,v,V(v.x,y2),rgba(.27,.80,.64,.19))
+   d:AddTriangleFilled(u,V(v.x,y2),V(u.x,y2),rgba(.27,.80,.64,.19))
+   d:AddLine(u,v,rgba(.40,.95,.76,1),2)
+  end
+  for i=1,#bins do
+   local q=pt(i);d:AddCircleFilled(q,2.5,rgba(.66,1,.88,1),10)
+   if i==1 or i==#bins or ((i-1)%math.max(1,math.ceil(#bins/6)))==0 then
+    d:AddText(V(math.min(q.x-7,x2-19),y2+7),rgba(.67,.76,.85,1),string.format('%02d',i-1))
+   end
+  end
+  imgui.Dummy(V(w,h));imgui.Spacing();return true
  end
  function N.statsDashboard(a)
   N.period=N.period or 1
@@ -11395,7 +11460,9 @@ do
   grid(3,{{'Онлайн сегодня',hours(today.onlineDays>0 and today.online or nil)},{'Онлайн вчера',hours(yesterday.onlineDays>0 and yesterday.online or nil)},{'Доход за час',r.online>0 and r.moneyDays>0 and priceLabel(r.money*3600/r.online,'sa')or 'Нет данных'}},function(v,i)kpi('online-kpi'..i,v[1],v[2])end)
   imgui.Text('Доход по часам сегодня • собственный журнал BROOKS')
   local rows=payday and payday:rows('today')or{};local bins,count=N.hourBins(rows,now,a.server==0 and 'VC$'or '$')
-  if count>0 and #bins>1 then local pts=ffi.new('float[?]',#bins);for i,v in ipairs(bins)do pts[i-1]=v end;imgui.PlotLines('##brooksHourly',pts,#bins,0,nil,nil,nil,V(-1,150));imgui.TextDisabled('00:00 — '..os.date('%H:00',now)..' · Только зафиксированные начисления, не весь доход.')else imgui.TextWrapped('Почасовой график появится после реальных записей BROOKS.')end
+  if count>0 and N.drawHourly(bins,a.server==0 and 'vc'or'sa')then
+   imgui.TextDisabled('Только зафиксированные начисления; не весь доход. 00:00 — '..os.date('%H:00',now))
+  else imgui.TextWrapped('Часовой график появится после реальных пейдеев BROOKS.')end
   local sources=a.dashboard and a.dashboard.income.sources or {}
   if #sources>0 then imgui.Text('Источники дохода сегодня');grid(2,sources,function(v,i)local l={};datum(l,'Деньги',v.m and priceLabel(v.m,'sa'));datum(l,'AZ',v.az);card('stats-source'..i,v.name,'chart',nil,l)end)end
   imgui.Text('История по дням')
@@ -11403,6 +11470,7 @@ do
  end
 
  function N.page(id)
+  N.gridSerial=0
   N.scanHeader()
   local a=N.data
   if not a then imgui.TextWrapped('Нажми сканировать. Уже сохранённые профиль, вещи, сет, авто и дома загрузятся одной кнопкой.');return end
@@ -11433,7 +11501,7 @@ do
    N.wardrobe(a)
    row('Среднее качество',a.setQuality);row('Модель скина',a.profile.skin);row('Данные сета',dt(a.setAt))
    local lo,hi=N.listRange(a.set)
-   for i=lo,hi do local v=a.set[i];local l={}
+   grid(2,a.set,function(v,i)local l={}
     datum(l,'Класс',v.class);datum(l,'Заточка',v.enchant and '+'..v.enchant);datum(l,'Качество',v.rating);datum(l,'Прочность',v.strength);datum(l,'Сила',v.power);datum(l,'Цвет',v.color);datum(l,'Окраска',v.paint);datum(l,'Набор',v.setTag)
     if v.setHave and v.setAll then datum(l,'Собрано',v.setHave..' / '..v.setAll)end
     datum(l,'Время действия',v.burn);datum(l,'Перенос',v.transferLabel or (type(v.transfer)=='string'and v.transfer or nil))
@@ -11441,15 +11509,15 @@ do
     for _,b in ipairs(v.special or{})do datum(l,b.label,b.value)end
     if #(v.bonuses or{})==0 and #(v.special or{})==0 then datum(l,'Бонусы','В сохранении не указаны')end
     card('set'..i,v.name,'bag',v.id,l)
-   end
+   end)
    imgui.TextDisabled('Эффекты указаны по каждой вещи, без выдуманного суммирования.')
   elseif id==35 then
    headline('Транспорт',#a.cars..' машин')
    row('Сохранено',dt(a.carsAt));local lo,hi=N.listRange(a.cars)
-   for i=lo,hi do local v=a.cars[i];local l={}
+   grid(2,a.cars,function(v,i)local l={}
     datum(l,'Статус',v.status or'Не указан');datum(l,'Модель в каталоге',v.iconId);datum(l,'Пробег',v.mileage);datum(l,'Номер',v.plate);datum(l,'Тюнинг',v.upgrades or'В сохранении нет');datum(l,'Характеристики',v.details or'В сохранении нет')
     card('car'..i,v.name,'car',v.iconId,l)
-   end
+   end)
   elseif id==36 then
    headline('Недвижимость',#a.houses..' домов');row('Сохранено',dt(a.housesAt))
    for i,v in ipairs(a.houses)do local l={};datum(l,'Номер',v.number);datum(l,'Статус',v.status);datum(l,'Название',v.title);datum(l,'Сведения',v.details)
@@ -11464,12 +11532,12 @@ do
    row('Подтверждённые цены',val.known..' / '..#a.inventory)
    if val.known>0 then row('Рыночная сумма известных позиций',priceLabel(val.mid,curr))end
    local lo,hi=N.listRange(val.rows)
-   for i=lo,hi do local v,q=val.rows[i].v,val.rows[i].q;local l={}
+   grid(2,val.rows,function(entry,i)local v,q=entry.v,entry.q;local l={}
     datum(l,'ID',v.id);datum(l,'Слот',v.slot);datum(l,'Количество',v.qty or'Не подтверждено');datum(l,'Заточка',v.enchant and '+'..v.enchant);datum(l,'Качество',v.quality);datum(l,'Прочность',v.condition)
     if q and type(q.mid)=='number' then datum(l,'Рыночная цена партии',priceLabel(q.mid,curr));if v.qty and v.qty>0 then datum(l,'За одну штуку',priceLabel(q.mid/v.qty,curr))end
     else datum(l,'Цена','Нет подтверждённой цены')end
     card('inv'..i,v.name,'bag',v.id,l)
-   end
+   end)
   elseif id==38 then
    N.statsDashboard(a)
   elseif id==44 then
@@ -11500,26 +11568,26 @@ do
  local actions={{'Профиль',39},{'Мой сет',34},{'Транспорт',35},{'Имущество',36},{'Инвентарь',37},{'Статистика',38},{'Тайники',44},{'Пейдей',13},{'Telegram',24},{'Средние цены',8},{'История цен',12},{'Умный рынок',21},{'Сканер лавок',20},{'Оценка обмена',29},{'Склад',26},{'Скупка',43},{'Лавка',27},{'Логи',28},{'История продаж',31},{'АвтоБазар',18},{'Донат-скидки',25},{'Аксессуары',23},{'Очереди серверов',11},{'Прямой скан инвентаря',33},{'База знаний',32},{'Карта подарков',42},{'Калькулятор',41}}
  local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[44]='Тайники',[45]='Майнинг',[46]='Крафты',[47]='Бизнесы',[48]='НФТ',[49]='Аренда',[9]='Мой сет'}
  function P.layout(w,h,active)
-  local gap=12;local top=106;local bottom=31
-  local side=math.max(138,math.min(214,math.floor(w*.205)))
+  local gap=12;local top=91;local bottom=28
+  local side=math.max(144,math.min(198,math.floor(w*.175)))
   local bodyX=gap+side+gap;local bodyW=math.max(100,w-bodyX-gap);local bodyH=math.max(100,h-top-bottom)
   return {side=side,top=top,bodyX=bodyX,bodyW=bodyW,bodyH=bodyH,calc=false,mainH=bodyH,gap=gap}
  end
  function P.backgroundDraw(p,w,h)
   local d=imgui.GetWindowDrawList()
-  d:AddRectFilled(p,V(p.x+w,p.y+h),rgba(.052,.064,.085,1),10)
-  d:AddRectFilled(p,V(p.x+w,p.y+50),rgba(.088,.108,.14,1),10)
-  d:AddRectFilled(V(p.x,p.y+50),V(p.x+w,p.y+99),rgba(.064,.078,.10,1),0)
-  d:AddLine(V(p.x+12,p.y+99),V(p.x+w-12,p.y+99),rgba(.31,.38,.45,.9),1)
+  d:AddRectFilled(p,V(p.x+w,p.y+h),rgba(.039,.052,.073,1),12)
+  d:AddRectFilled(p,V(p.x+w,p.y+43),rgba(.064,.088,.121,1),12)
+  d:AddRectFilled(V(p.x+12,p.y+12),V(p.x+16,p.y+32),rgba(.33,.88,.73,1),2)
+  d:AddLine(V(p.x+12,p.y+85),V(p.x+w-12,p.y+85),rgba(.19,.28,.39,1),1)
  end
  function P.moduleBar(p,w)
   local group=groupOf(tab,P.activeGroup);P.activeGroup=group
-  imgui.SetCursorScreenPos(V(p.x+12,p.y+57))
+  imgui.SetCursorScreenPos(V(p.x+12,p.y+46))
   local gap=7;local ww=math.max(66,math.floor((w-24-gap*4)/5))
   for i,g in ipairs(groups)do
    if i>1 then imgui.SameLine(0,gap)end
-   if i==group then imgui.PushStyleColor(imgui.Col.Button,C(.27,.40,.54,1));imgui.PushStyleColor(imgui.Col.Text,C(1,1,1,1))end
-   local hit=imgui.Button(g.name..'##suiteModule'..i,V(ww,34))
+   if i==group then imgui.PushStyleColor(imgui.Col.Button,C(.15,.36,.34,1));imgui.PushStyleColor(imgui.Col.Text,C(.69,1,.87,1))end
+   local hit=imgui.Button(g.name..'##suiteModule'..i,V(ww,31))
    if i==group then imgui.PopStyleColor(2)end
    if imgui.IsItemHovered() then imgui.SetTooltip('%s',g.label)end
    if hit then P.activeGroup=i;tab=g.home end
@@ -11544,14 +11612,14 @@ do
   local p=imgui.GetCursorScreenPos();local d=imgui.GetWindowDrawList()
   local hit=imgui.InvisibleButton('##penthouseNav'..v[2],V(w,h))
   local selected=tab==v[2];local hover=imgui.IsItemHovered()
-  local fg=selected and rgba(.06,.10,.17,1)or rgba(.94,.97,1,1)
-  if selected or hover then d:AddRectFilled(p,V(p.x+w,p.y+h),selected and rgba(.84,.91,1,.96)or rgba(.59,.73,.89,.25),8)end
-  if selected then d:AddRect(p,V(p.x+w,p.y+h),rgba(.96,.98,1,1),8,15,1.1) end
+  local fg=selected and rgba(.66,1,.87,1)or rgba(.79,.86,.94,1)
+  if selected or hover then d:AddRectFilled(p,V(p.x+w,p.y+h),selected and rgba(.12,.29,.29,1)or rgba(.16,.22,.30,1),7)end
+  if selected then d:AddRectFilled(V(p.x+1,p.y+5),V(p.x+4,p.y+h-5),rgba(.37,.94,.77,1),2) end
   icon(d,v[3],p.x+17,p.y+h/2,fg)
    local ts=imgui.CalcTextSize(v[1]);d:PushClipRect(V(p.x+30,p.y),V(p.x+w-3,p.y+h),true)
    uiSkins.reliefAt(d,p.x+32,p.y+(h-ts.y)/2,v[1],fg,selected and 0 or 1)
    d:PopClipRect()
-  d:AddLine(V(p.x+10,p.y+h),V(p.x+w-10,p.y+h),rgba(.8,.9,1,.12),1)
+  -- Flat nav rows.
   if hit then tab=v[2]end
  end
  function P.sidebar(pos,L)
@@ -11560,7 +11628,7 @@ do
   if imgui.BeginChild('##penthouseSide',V(L.side,L.bodyH),true,0)then
    imgui.TextColored(C(.67,.77,.89,1),g.label)
    imgui.Separator()
-   local row=math.max(28,math.min(34,math.floor((L.bodyH-54)/#g.items)-5))
+   local row=math.max(26,math.min(32,math.floor((L.bodyH-46)/#g.items)-4))
    local w=imgui.GetContentRegionAvail().x
    for _,v in ipairs(g.items)do P.navButton(v,w,row)end
   end;imgui.EndChild()
@@ -11661,9 +11729,10 @@ do
    imgui.Separator()
    imgui.Text('НФТ • Изображения из игрового каталога')
    imgui.TextDisabled('Каталог не означает наличие предмета у персонажа.')
-   for _,v in ipairs({{5787,'НФТ контейнер (обычный)'},{5788,'НФТ контейнер (средний)'},{5789,'НФТ контейнер (премиум)'},{7375,'Гоблинский НФТ контейнер'},{9176,'Космический NFT Контейнер'},{9333,'Супер НФТ контейнер'}})do
+   N.gridSerial=0
+   N.grid(3,{{5787,'НФТ контейнер (обычный)'},{5788,'НФТ контейнер (средний)'},{5789,'НФТ контейнер (премиум)'},{7375,'Гоблинский НФТ контейнер'},{9176,'Космический NFT Контейнер'},{9333,'Супер НФТ контейнер'}},function(v)
     tile('nft-catalog'..v[1],v[2],{{'ID',v[1]}},'bag',v[1])
-   end
+   end)
    imgui.TextWrapped('Состав, доход и таймеры отдельных контейнеров пока не подтверждены.')
   elseif id==49 then
    local M=uiSkins.suiteModules;local st=M and M.current(a)
@@ -11721,13 +11790,13 @@ do
    local N=uiSkins.vice
    local p=imgui.GetWindowPos();local size=imgui.GetWindowSize()
    P.backgroundDraw(p,size.x,size.y)
-   imgui.SetCursorScreenPos(V(p.x+15,p.y+12))
+   imgui.SetCursorScreenPos(V(p.x+24,p.y+8))
    if headingFont then imgui.PushFont(headingFont)end
    imgui.TextColored(C(.95,.97,1,1),'BROOKS  /  SUITE')
    if headingFont then imgui.PopFont()end
    local a=N.data
    if a then imgui.SameLine();imgui.TextColored(C(.66,.81,.94,1),'   '..tostring(a.nick or '')..'  •  '..tostring(a.serverName or ''))end
-   imgui.SetCursorScreenPos(V(p.x+size.x-52,p.y+8));if imgui.Button('X##pentClose',V(37,34))then opened[0]=false end
+   imgui.SetCursorScreenPos(V(p.x+size.x-52,p.y+5));if imgui.Button('X##pentClose',V(37,34))then opened[0]=false end
    P.moduleBar(p,size.x)
    local L=P.layout(size.x,size.y,tab)
    P.sidebar(p,L)

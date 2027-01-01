@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.41-brooks-modules')
+script_version('2.10.42-brooks-images')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.41-brooks-modules',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.42-brooks-images',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -9896,6 +9896,7 @@ do
  function T.buyPresetFile(name)return presetPath(name)end
  local buyIcons={};local buyIconCount=0
  local function buyIcon(id)
+  if uiSkins.vice and uiSkins.vice.icon then return uiSkins.vice.icon(id) end
   if not amount(id,1,2000000)or buyIconCount>=120 then return end
   if buyIcons[id]==nil then
    local path=getWorkingDirectory()..'/config/Cripto_Shewa/scan-icons-v1/'..id..'.png'
@@ -11073,14 +11074,23 @@ do
   imgui.TextColored(C(.58,.81,1,1),title);imgui.SameLine();imgui.TextWrapped(tostring(value or'—'))
  end
  local function separator()imgui.Spacing();imgui.Separator();imgui.Spacing()end
- local icons={}
+ local icons,iconRetry={},{}
  local function getIcon(id)
-  if not id or not num(id,1,2000000) then return end
-  if icons[id]~=nil then return icons[id] or nil end
-  local path=getWorkingDirectory()..'/config/Cripto_Shewa/scan-icons-v1/'..id..'.png'
-  local ok,tex=pcall(imgui.CreateTextureFromFile,path)
-  icons[id]=ok and tex or false
-  return icons[id] or nil
+  id=tonumber(id)
+  if not id or id%1~=0 or not num(id,1,2000000) then return end
+  if icons[id] then return icons[id] end
+  local now=os.time()
+  if iconRetry[id] and now<iconRetry[id] then return end
+  local base=getWorkingDirectory()..'/config/Cripto_Shewa/'
+  local files={'scan-icons-v1/'..id..'.png','craft-icons-v1/'..id..'.png','payday-thumbs-v2/'..id..'.jpg'}
+  for _,file in ipairs(files)do
+   local path=base..file
+   if type(doesFileExist)~='function' or doesFileExist(path)then
+    local ok,tex=pcall(imgui.CreateTextureFromFile,path)
+    if ok and tex then icons[id]=tex;iconRetry[id]=nil;return tex end
+   end
+  end
+  iconRetry[id]=now+15
  end
  local function datum(lines,label,value)
   if value~=nil and value~='' then lines[#lines+1]={label=label,value=tostring(value)} end
@@ -11639,12 +11649,20 @@ do
    if count==0 then imgui.TextWrapped('Подтверждённых записей о бизнесах в снимке нет. Это не означает, что бизнесов нет.')end
    if imgui.Button('Открыть имущество##suiteBiz',V(-1,34))then tab=36 end
   elseif id==48 then
-   tile('nft-count','НФТ-контейнеры',{{'Подтверждённое количество видов',d.nft}},'bag')
-
-   -- The source identifies three slots; do not infer tier names without a verified mapping.
-   for i,v in ipairs(d.nftTypes or{})do
-    local present='Не подтверждено';if v.has==true then present='Есть'elseif v.has==false then present='Нет' end
-    tile('nft-type'..i,'Тип контейнера '..i,{{'Наличие',present}},'bag')
+   tile('nft-count','НФТ-контейнеры',{{'Подтверждённое количество видов',d.nft}},'bag',5787)
+   if d.nft==0 then
+    imgui.TextColored(C(.58,.81,1,1),'По сохранению нет НФТ-контейнеров.')
+   else
+    for i,v in ipairs(d.nftTypes or{})do
+     local present='Не подтверждено';if v.has==true then present='Есть'elseif v.has==false then present='Нет' end
+     imgui.TextWrapped('Слот '..i..': '..present)
+    end
+   end
+   imgui.Separator()
+   imgui.Text('НФТ • Изображения из игрового каталога')
+   imgui.TextDisabled('Каталог не означает наличие предмета у персонажа.')
+   for _,v in ipairs({{5787,'НФТ контейнер (обычный)'},{5788,'НФТ контейнер (средний)'},{5789,'НФТ контейнер (премиум)'},{7375,'Гоблинский НФТ контейнер'},{9176,'Космический NFT Контейнер'},{9333,'Супер НФТ контейнер'}})do
+    tile('nft-catalog'..v[1],v[2],{{'ID',v[1]}},'bag',v[1])
    end
    imgui.TextWrapped('Состав, доход и таймеры отдельных контейнеров пока не подтверждены.')
   elseif id==49 then

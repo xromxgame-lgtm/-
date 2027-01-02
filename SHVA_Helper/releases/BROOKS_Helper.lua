@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.43-brooks-dashboard')
+script_version('2.10.44-brooks-reward-prices')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.43-brooks-dashboard',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.44-brooks-reward-prices',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -7367,6 +7367,91 @@ do
   local qty=number(chosen.quantity,1000000)and chosen.quantity>=1 and(' ×'..chosen.quantity)or''
   return '🎁 Последняя награда: '..label..qty
  end
+
+ local function rewardName(v)
+  if type(v)~='string' or #v<1 or #v>220 or v:find('[%c]') then return nil end
+  v=v:match('^%s*(.-)%s*$');if v=='' then return nil end;return v
+ end
+ local function rewardPrice(v)
+  if type(v)~='number' or v~=v or v<=0 or v>1e12 or v~=math.floor(v) then return nil end
+  return v
+ end
+ function S.parseRewardPrice(text)
+  if type(text)~='string' or #text>32 then return nil end
+  local cleaned=text:gsub('%s','')
+  if not cleaned:match('^%d+$') then return nil end
+  return rewardPrice(tonumber(cleaned))
+ end
+ function S.rewardPriceBook()
+  local T=uiSkins.toolsHub
+  if not T or not T.state or not T.serverId then return nil end
+  local server=T.serverId();if type(server)~='number' or server~=math.floor(server) or server<0 or server>200 then return nil end
+  local state=T.state();if type(state)~='table' then return nil end
+  if type(state.rewardPrices)~='table' then state.rewardPrices={} end
+  local key=tostring(server)
+  if type(state.rewardPrices[key])~='table' then state.rewardPrices[key]={} end
+  return state.rewardPrices[key],server
+ end
+ function S.setRewardPrice(name,price)
+  name=rewardName(name);local prices=S.rewardPriceBook()
+  if not name or not prices or (price~=nil and not rewardPrice(price)) then return false end
+  if price and prices[name]==nil then
+   local n=0;for _ in pairs(prices) do n=n+1 end;if n>=1500 then return false end
+  end
+  prices[name]=price
+  uiSkins.toolsHub.save()
+  return true
+ end
+ function S.rewardPriceRows(drops,prices)
+  local out={rows={},priced=0,unpriced=0,total=0,unknown=0,pricedQty=0,unpricedQty=0}
+  local by={}
+  for _,v in ipairs(type(drops)=='table' and drops or {}) do
+   if type(v)=='table' then
+    local name=rewardName(v.name)
+    if name then
+     local qty=v.qty
+     if type(qty)=='number' and qty==math.floor(qty) and qty>0 and qty<=1e8 then
+      by[name]=(by[name] or 0)+qty
+     else out.unknown=out.unknown+1 end
+    else out.unknown=out.unknown+1 end
+   end
+  end
+  for name,qty in pairs(by) do
+   local price=type(prices)=='table' and rewardPrice(prices[name]) or nil
+   local value=price and qty*price or nil
+   if value and value>9e15 then value=nil;price=nil end
+   out.rows[#out.rows+1]={name=name,qty=qty,price=price,value=value}
+   if price then out.priced=out.priced+1;out.pricedQty=out.pricedQty+qty;out.total=out.total+value
+   else out.unpriced=out.unpriced+1;out.unpricedQty=out.unpricedQty+qty end
+  end
+  table.sort(out.rows,function(a,b)return a.qty>b.qty or a.qty==b.qty and a.name<b.name end)
+  return out
+ end
+ function S.rewardValuation(rows,a,b,now)
+  local prices,server=S.rewardPriceBook()
+  if not prices then return nil end
+  local drops={}
+  for _,v in ipairs(rows or {}) do
+   if type(v)=='table' and v.kind=='item' and validTS(v.ts) and v.ts>=a and v.ts<b and v.ts<=now then
+    local name=v.item
+    if type(uiSkins.resolveItems)=='function' then
+     local ok,x=pcall(uiSkins.resolveItems,v.vehicle or v.item)
+     if ok and rewardName(x) then name=x end
+    end
+    drops[#drops+1]={name=name,qty=v.quantity}
+   end
+  end
+  local x=S.rewardPriceRows(drops,prices);x.currency=server==0 and 'VC$' or '$'
+  return x
+ end
+ local function rewardLine(rows,a,b,now)
+  local r=S.rewardValuation(rows,a,b,now)
+  if not r or (r.pricedQty+r.unpricedQty+r.unknown)==0 then return end
+  local line='Награды без цены: '..r.unpricedQty..' шт.'
+  if r.priced>0 then line=line..'; оценка: '..cash(r.total,r.currency) end
+  if r.unknown>0 then line=line..'; без кол-ва: '..r.unknown end
+  return line
+ end
  function S.reportFor(day)
   local x,rows=summary(day,os.time(),false)
   if not x then return end
@@ -7375,6 +7460,7 @@ do
   if x.cashCount==0 and x.items==0 and x.sales.mine.count==0 and x.sales.farm.count==0 and x.market.market.n+x.market.other.n==0 and craft.n==0 then return end
   local prev=summary(dateOffset(day,-1),os.time(),false)
   local lines={'📊 BROOKS · ИТОГ ДНЯ',day,'💰 Начислено: '..(x.cashCount>0 and amounts(x.total)or 'нет подтверждённых записей')}
+  appendBounded(lines,rewardLine(rows,a,b,os.time()))
   appendBounded(lines,craftText(craft))
   appendBounded(lines,'📈 К предыдущему дню (записи): '..deltaText(x,prev))
   local best=bestHours(rows,a,b)
@@ -7404,6 +7490,7 @@ do
   for d in pairs(craft.days)do days[d]=true end
   local countDays=0;for _ in pairs(days)do countDays=countDays+1 end
   local lines={'📊 BROOKS · ИТОГ НЕДЕЛИ',startDay..' — '..endDay,'Записи за '..countDays..' из 7 дней','💰 Начислено: '..(x.cashCount>0 and amounts(x.total)or 'нет подтверждённых записей')}
+  appendBounded(lines,rewardLine(rows,a,b,os.time()))
   appendBounded(lines,craftText(craft))
   appendBounded(lines,'📈 К прошлой неделе (по записям): '..deltaText(x,prev))
   for _,k in ipairs(cashKinds)do if x.by[k].n>0 then appendBounded(lines,'• '..cashNames[k]..': '..amounts(x.by[k])) end end
@@ -11469,6 +11556,42 @@ do
   for i,v in ipairs(r.rows)do local l={};datum(l,'Доход',v.money and priceLabel(v.money,'sa'));datum(l,'Онлайн',hours(v.online));card('statday'..i,v.day,'chart',nil,l)end
  end
 
+
+ function N.rewardPrices(a)
+  local T=uiSkins.toolsHub;local S=uiSkins.dailyStats
+  local prices,server=S.rewardPriceBook()
+  if not prices or server~=a.server then imgui.TextWrapped('Нет подтвержденного аккаунта или сервера.');return end
+  local st=a.dashboard and a.dashboard.stash
+  local drops=st and st.drops or {}
+  local report=S.rewardPriceRows(drops,prices)
+  local currency=server==0 and 'vc' or 'sa'
+  imgui.Text('Цены наград из тайников')
+  imgui.TextWrapped('История выпадений за всё время. Оценка по вашим ценам, не наличные деньги.')
+  grid(3,{{'С ценой',report.priced,report.pricedQty..' шт.'},{'Без цены',report.unpriced,report.unpricedQty..' шт.'},{'Оценка',report.priced>0 and priceLabel(report.total,currency) or nil,'по назначенным ценам'}},function(v,i)kpi('reward-price-'..i,v[1],v[2],v[3])end)
+  if imgui.Button('Все##rewardFilter')then N.rewardFilter='all'end
+  imgui.SameLine();if imgui.Button('Без цены##rewardFilter')then N.rewardFilter='missing'end
+  imgui.SameLine();if imgui.Button('С ценой##rewardFilter')then N.rewardFilter='priced'end
+  local search=priceFold(T.input('rewardSearch','Поиск предмета',260))
+  local filter=N.rewardFilter or 'all'
+  local list={}
+  for _,r in ipairs(report.rows)do
+   if (filter=='all'or(filter=='missing'and not r.price)or(filter=='priced'and r.price)) and (search==''or priceFold(r.name):find(search,1,true)) then list[#list+1]=r end
+  end
+  if #list==0 then imgui.TextWrapped('Нет подходящих подтвержденных наград.');return end
+  for _,r in ipairs(list)do
+   local key='rewardPrice_'..sha256(r.name):sub(1,20)
+   local detail=r.qty..' шт. | '..(r.price and ('Цена за шт.: '..priceLabel(r.price,currency)..' | Всего: '..priceLabel(r.value,currency))or'Цена не задана')
+   T.row(r.name,detail,r.name)
+   local input=T.input(key,'Цена за 1 шт.',160)
+   imgui.SameLine()
+   if imgui.SmallButton('Сохранить##'..key)then
+    local v=S.parseRewardPrice(input)
+    if v and S.setRewardPrice(r.name,v)then T.clear(key);N.rewardNote='Цена сохранена.'else N.rewardNote='Введите целую положительную цену.'end
+   end
+   if r.price then imgui.SameLine();if imgui.SmallButton('Убрать##'..key)then S.setRewardPrice(r.name,nil);T.clear(key);N.rewardNote='Цена удалена.'end end
+  end
+  if N.rewardNote then imgui.TextWrapped(N.rewardNote)end
+ end
  function N.page(id)
   N.gridSerial=0
   N.scanHeader()
@@ -11540,6 +11663,8 @@ do
    end)
   elseif id==38 then
    N.statsDashboard(a)
+  elseif id==50 then
+   N.rewardPrices(a)
   elseif id==44 then
    N.stashDashboard(a)
   end
@@ -11554,7 +11679,7 @@ do
  local function rgba(r,g,b,a)return imgui.GetColorU32Vec4(C(r,g,b,a or 1))end
  local groups={
   {name='STATS',label='Аккаунт',home=39,items={{'Мой профиль',39,'person'},{'Статистика',38,'stats'},{'Мой сет',34,'set'},{'Тайники',44,'bag'},{'Бизнесы',47,'house'},{'НФТ',48,'bag'},{'Аренда',49,'house'},{'Имущество',36,'house'},{'Транспорт',35,'car'},{'Инвентарь',37,'bag'},{'Аксессуары',23,'set'},{'Пейдей',13,'stats'}}},
-  {name='TRADER',label='Торговля',home=8,items={{'Рыночные цены',8,'price'},{'Скупка',43,'price'},{'Лавка',27,'price'},{'Склад',26,'bag'},{'Продажи',31,'price'},{'Логи',28,'stats'},{'История цен',12,'stats'},{'Оценка обмена',29,'price'},{'Калькулятор',41,'calc'},{'Умный рынок',21,'price'},{'Сканер лавок',20,'bag'},{'Оценка инвентаря',33,'bag'},{'АвтоБазар',18,'car'},{'Донат-скидки',25,'price'}}},
+  {name='TRADER',label='Торговля',home=8,items={{'Цены наград',50,'price'},{'Рыночные цены',8,'price'},{'Скупка',43,'price'},{'Лавка',27,'price'},{'Склад',26,'bag'},{'Продажи',31,'price'},{'Логи',28,'stats'},{'История цен',12,'stats'},{'Оценка обмена',29,'price'},{'Калькулятор',41,'calc'},{'Умный рынок',21,'price'},{'Сканер лавок',20,'bag'},{'Оценка инвентаря',33,'bag'},{'АвтоБазар',18,'car'},{'Донат-скидки',25,'price'}}},
   {name='MINING',label='Майнинг',home=45,items={{'Майнинг',45,'stats'},{'База знаний',32,'all'}}},
   {name='CRAFTER',label='Крафт',home=46,items={{'Крафты и попытки',46,'set'},{'Инвентарь',37,'bag'},{'Склад',26,'bag'}}},
   {name='TOOLS',label='Инструменты',home=40,items={{'Все функции',40,'all'},{'Карта подарков',42,'bag'},{'Серверы и очереди',11,'stats'},{'Telegram',24,'gear'},{'Настройки',10,'gear'},{'База знаний',32,'all'}}}
@@ -11566,7 +11691,7 @@ do
  end
  P.groups=groups;P.groupOf=groupOf;P.activeGroup=1
  local actions={{'Профиль',39},{'Мой сет',34},{'Транспорт',35},{'Имущество',36},{'Инвентарь',37},{'Статистика',38},{'Тайники',44},{'Пейдей',13},{'Telegram',24},{'Средние цены',8},{'История цен',12},{'Умный рынок',21},{'Сканер лавок',20},{'Оценка обмена',29},{'Склад',26},{'Скупка',43},{'Лавка',27},{'Логи',28},{'История продаж',31},{'АвтоБазар',18},{'Донат-скидки',25},{'Аксессуары',23},{'Очереди серверов',11},{'Прямой скан инвентаря',33},{'База знаний',32},{'Карта подарков',42},{'Калькулятор',41}}
- local titles={[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[44]='Тайники',[45]='Майнинг',[46]='Крафты',[47]='Бизнесы',[48]='НФТ',[49]='Аренда',[9]='Мой сет'}
+ local titles={[50]='Цены наград',[10]='Настройки',[13]='Пейдей',[24]='Telegram',[21]='Умный рынок',[20]='Сканер лавок',[8]='Цены',[12]='История цен',[11]='Серверы и очереди',[18]='АвтоБазар',[23]='Аксессуары и бонусы',[25]='Донат-скидки',[26]='Склад',[27]='Лавка',[28]='Логи',[29]='Обмен',[30]='Инвентарь',[31]='История продаж',[32]='База знаний',[33]='Оценка инвентаря',[34]='Мой сет',[35]='Транспорт',[36]='Имущество',[37]='Инвентарь',[38]='Статистика',[39]='Профиль',[40]='Все функции',[41]='Калькулятор цен',[42]='Карта подарков',[43]='Скупка',[44]='Тайники',[45]='Майнинг',[46]='Крафты',[47]='Бизнесы',[48]='НФТ',[49]='Аренда',[9]='Мой сет'}
  function P.layout(w,h,active)
   local gap=12;local top=91;local bottom=28
   local side=math.max(144,math.min(198,math.floor(w*.175)))
@@ -11755,6 +11880,7 @@ do
  function P.content()
   local N=uiSkins.vice
   if tab>=45 and tab<=49 then P.modulePage(tab)
+  elseif tab==50 then N.page(tab)
   elseif (tab>=34 and tab<=39) or tab==44 then
    N.page(tab)
    elseif tab==43 then uiSkins.trader.buyDraw()

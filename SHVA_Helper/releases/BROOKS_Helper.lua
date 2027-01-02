@@ -1,8 +1,8 @@
 script_name('BROOKS Helper')
 script_author('BROOKS Helper; modules by ArzHub')
-script_version('2.10.44-brooks-reward-prices')
+script_version('2.10.45-brooks-daily-summary')
 -- Startup diagnostics intentionally need no external Lua libraries.
-local boot={version='2.10.44-brooks-reward-prices',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
+local boot={version='2.10.45-brooks-daily-summary',stage='source',guiError=nil,commands={},bytes=0,runtime={}}
 do
  local function trace(err)return debug and debug.traceback and debug.traceback(tostring(err),2)or tostring(err)end
  local ok,dir=pcall(function()return getWorkingDirectory()end)
@@ -7461,6 +7461,26 @@ do
   local prev=summary(dateOffset(day,-1),os.time(),false)
   local lines={'📊 BROOKS · ИТОГ ДНЯ',day,'💰 Начислено: '..(x.cashCount>0 and amounts(x.total)or 'нет подтверждённых записей')}
   appendBounded(lines,rewardLine(rows,a,b,os.time()))
+  local N=uiSkins.vice
+  if N and type(N.savedDay)=='function' then
+   local ok,d=pcall(N.savedDay,day,os.time())
+   if ok and d then
+    if d.money~=nil then
+     local suffix=d.delta and (' · '..(d.delta>=0 and '+'or'')..d.delta..'% к ср. 7 дней')or''
+     appendBounded(lines,'Сохр. доход: '..cash(d.money,T.serverId()==0 and 'VC$'or '$')..suffix)
+    end
+    local l={}
+    if d.az~=nil then l[#l+1]='AZ счёт +'..d.az end
+    if d.vouchers~=nil then l[#l+1]='талоны +'..d.vouchers end
+    if d.tempAZ~=nil then l[#l+1]='из них врем. +'..d.tempAZ end
+    if #l>0 then appendBounded(lines,'🪙 Сохр. статистика: '..table.concat(l,' · ')) end
+    l={}
+    if d.cases~=nil then l[#l+1]='Case Anarchy '..d.cases end
+    if d.stash~=nil then l[#l+1]='тайники '..d.stash end
+    if #l>0 then appendBounded(lines,'🎁 Сохр. статистика: '..table.concat(l,' · '))end
+    if d.top and #d.top<=80 then appendBounded(lines,'Чаще получено: '..d.top..' ×'..d.topQty)end
+   end
+  end
   appendBounded(lines,craftText(craft))
   appendBounded(lines,'📈 К предыдущему дню (записи): '..deltaText(x,prev))
   local best=bestHours(rows,a,b)
@@ -10865,6 +10885,44 @@ do
    local a,b=segment:gsub('[%s%-]',''),expected:lower():gsub('[%s%-]','')
    return a==b or (a=='vc'and b=='vicecity')
   end
+ -- Read the user's character-keyed daily counters only. Global box histories have no owner.
+ function N.dayBreakdown(stats,nick,srv,day,now)
+  local a=asTable(asTable(stats).accs)[nick];local expected=servers[srv+1]
+  if type(a)~='table' or a.nick~=nick or not expected or not sameSavedServer(a.server,expected) then return end
+  if type(day)~='string' or not day:match('^%d%d%d%d%-%d%d%-%d%d$') or day>os.date('%Y-%m-%d',now) then return end
+  local days=asTable(stats.days);local row=asTable(days[day])[nick]
+  if type(row)~='table' then return end
+  local c=asTable(row.cnt);local k=asTable(row.k)
+  local x={day=day,money=num(row.money,0,1e15),az=num(c['AZ-монета'],0,1e9),vouchers=num(c['Талон: +1 AZ Coins'],0,1e9),tempAZ=num(asTable(k.cont).az,0,1e9),cases=num(asTable(row.box)['Case Anarchy'],0,1e9),stash=nil,top=nil,topQty=0,baselineDays=0}
+  if type(row.open)=='table' then
+   local total,ok=0,true
+   for _,key in ipairs({'vc','ls','elon','plat','rould','roul'})do
+    local q=row.open[key];if q~=nil then q=num(q,0,1e9);if not q then ok=false;break end;total=total+q end
+   end
+   if ok then x.stash=total end
+  end
+  for name,v in pairs(c)do
+   local q=num(v,1,1e9)
+   if q and txt(name,180) and name~='AZ-монета' and name~='Талон: +1 AZ Coins' and name~='Case Anarchy' and
+     (q>x.topQty or q==x.topQty and name<(x.top or ''))then x.top=name;x.topQty=q end
+  end
+  local y,m,d=day:match('^(%d%d%d%d)%-(%d%d)%-(%d%d)$')
+  local t=os.time({year=tonumber(y),month=tonumber(m),day=tonumber(d),hour=12})
+  if t and os.date('%Y-%m-%d',t)==day then
+   local total=0
+   for i=1,7 do
+    local dt=os.date('*t',t);dt.day=dt.day-i;dt.isdst=nil
+    local prev=asTable(asTable(days[os.date('%Y-%m-%d',os.time(dt))])[nick]);local p=num(prev.money,0,1e15)
+    if p then total=total+p;x.baselineDays=x.baselineDays+1 end
+   end
+   if x.baselineDays==7 and total>0 and x.money then x.avg=total/7;x.delta=math.floor((x.money/x.avg-1)*100+0.5)end
+  end
+  return x
+ end
+ function N.savedDay(day,now)
+  local nick,srv=owner();if not nick then return end
+  return N.dayBreakdown(N.read(getWorkingDirectory()..'/config/QWE Stats/data.json'),nick,srv,day,now)
+ end
  function N.build(stats,compact,mirror,nick,srv,now)
   local a=asTable(asTable(stats).accs)[nick];local expected=servers[srv+1]
   if type(a)~='table' or a.nick~=nick or not expected or not sameSavedServer(a.server,expected) then return nil,'Нет совпадения персонажа и сервера в сохранении.'end
@@ -11001,6 +11059,7 @@ do
   out.inventory=entries;out.inventoryMatching=#entries>0;out.invSource=source;out.slotCount=count(cells);out.knownQty=0
   for _,v in ipairs(entries)do if v.qty then out.knownQty=out.knownQty+1 end end
   if active then out.invAt=extra.mirrorAt or out.invAt elseif source=='Личное сохранение персонажа' then out.invAt=extra.personalAt or out.invAt end
+  out.dailyBreakdown=N.dayBreakdown(stats,nick,srv,os.date('%Y-%m-%d',now),now)
   out.dashboard=N.dashboardData(stats,a,nick,now)
   out.invSaved=true
   return out
@@ -11550,6 +11609,13 @@ do
   if count>0 and N.drawHourly(bins,a.server==0 and 'vc'or'sa')then
    imgui.TextDisabled('Только зафиксированные начисления; не весь доход. 00:00 — '..os.date('%H:00',now))
   else imgui.TextWrapped('Часовой график появится после реальных пейдеев BROOKS.')end
+  local daily=a.dailyBreakdown
+  if daily then
+   imgui.Text('Монеты, кейсы и открытия • сохранённая статистика')
+   grid(3,{{'AZ на счёт',daily.az},{'AZ талонами',daily.vouchers},{'Временные AZ',daily.tempAZ},{'Case Anarchy',daily.cases},{'Тайники открыты',daily.stash},{'Чаще получено',daily.top and (daily.top..' ×'..daily.topQty)or nil}},function(v,i)kpi('daily-extra'..i,v[1],v[2])end)
+   if daily.delta then imgui.TextWrapped('Сегодня к среднему за 7 предыдущих записанных дней: '..(daily.delta>=0 and '+'or'')..daily.delta..'% (текущий день ещё не завершён).')end
+   imgui.TextDisabled('Источник: локальная статистика текущего персонажа; не суммируется с журналом BROOKS.')
+  end
   local sources=a.dashboard and a.dashboard.income.sources or {}
   if #sources>0 then imgui.Text('Источники дохода сегодня');grid(2,sources,function(v,i)local l={};datum(l,'Деньги',v.m and priceLabel(v.m,'sa'));datum(l,'AZ',v.az);card('stats-source'..i,v.name,'chart',nil,l)end)end
   imgui.Text('История по дням')
